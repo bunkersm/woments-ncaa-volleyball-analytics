@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1 id="name">Team</h1>
+  <p class="sub" id="subline"></p>
+  <div class="cards" id="cards"></div>
+  <h2>Match-by-match performance</h2>
+  <p class="sub">Each dot is one match on the AdjPM scale (how well the team played, adjusted for opponent and venue). The line is the season rating.</p>
+  <div id="chart"></div>
+  <h2>Schedule</h2>
+  <div class="tablewrap" id="sched"></div>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const meta = await VB.chrome("");
+  const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
+  const bySlug = Object.fromEntries(teams.map((t) => [t.slug, t]));
+  const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
+  const t = bySlug[VB.param("t")] || teams[0];
+  document.title = `${t.team} · DigMetrics`;
+  document.getElementById("name").textContent = t.team;
+  document.getElementById("subline").innerHTML =
+    `${VB.confLink(t.conf)} · ${t.w}-${t.l} overall, ${t.cw}-${t.cl} conference · sets ${t.sw}-${t.sl} · points ${t.pf}-${t.pa}`;
+
+  const card = (k, v, r, title = "") => `<div class="card" title="${title}"><div class="k">${k}</div><div class="v">${v}</div><div class="r">${r ? "Rank " + r + " of " + teams.length : "&nbsp;"}</div></div>`;
+  document.getElementById("cards").innerHTML = [
+    card("AdjPM", VB.f1(t.adjpm), t.rk.adjpm, "Adjusted point margin per 100 rallies"),
+    card("AdjO (hit%)", VB.hit(t.adj_o), t.rk.adj_o),
+    card("AdjD (opp hit%)", VB.hit(t.adj_d), t.rk.adj_d),
+    card("Strength of schedule", VB.f1(t.sos), t.rk.sos),
+    card("Non-conf SOS", VB.f1(t.ncsos), t.rk.ncsos),
+    card("Luck", VB.luck(t.luck), t.rk.luck),
+  ].join("");
+
+  const mine = games.filter((g) => g.home === t.team || g.away === t.team).map((g) => {
+    const home = g.home === t.team;
+    const opp = byName[home ? g.away : g.home];
+    const venue = g.neutral ? "N" : home ? "H" : "A";
+    const pWin = home ? g.p_home : 1 - g.p_home;
+    const row = { g, opp, venue, pWin, date: g.date };
+    if (g.played) {
+      row.won = home ? g.hs > g.as : g.as > g.hs;
+      row.score = home ? `${g.hs}-${g.as}` : `${g.as}-${g.hs}`;
+      row.sets = g.sets.map(([h, a]) => (home ? `${h}-${a}` : `${a}-${h}`)).join(", ");
+      row.perf = home ? g.perf_home : g.perf_away;
+      if (g.box) {
+        const b = home ? g.box.home : g.box.away, o = home ? g.box.away : g.box.home;
+        row.hitFor = (b.k - b.e) / b.ta;
+        row.hitAg = (o.k - o.e) / o.ta;
+      }
+    } else {
+      const o = home ? g.outcomes : Object.fromEntries(Object.entries(g.outcomes).map(([k, v]) => [k.split("-").reverse().join("-"), v]));
+      row.pred = VB.likely(o, pWin >= 0.5);
+    }
+    return row;
+  });
+
+  // chart
+  const pts = mine.filter((r) => r.perf != null);
+  if (pts.length) {
+    const W = 1100, H = 220, pad = 34;
+    const vals = pts.map((r) => r.perf).concat([t.adjpm]);
+    const lo = Math.floor(Math.min(...vals, -10) / 10) * 10, hi = Math.ceil(Math.max(...vals, 10) / 10) * 10;
+    const x = (i) => pad + (i * (W - 2 * pad)) / Math.max(1, pts.length - 1);
+    const y = (v) => H - pad / 2 - ((v - lo) * (H - pad)) / (hi - lo);
+    let grid = "";
+    for (let v = lo; v <= hi; v += 10)
+      grid += `<line x1="${pad}" x2="${W - pad}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>
+               <text x="${pad - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="currentColor" fill-opacity=".6">${v > 0 ? "+" + v : v}</text>`;
+    const dots = pts.map((r, i) => `<circle cx="${x(i)}" cy="${y(r.perf)}" r="4.5" fill="${r.won ? "var(--good)" : "var(--bad)"}">
+      <title>${VB.fmtDate(r.date)} ${r.venue === "A" ? "at " : r.venue === "N" ? "vs " : ""}${VB.esc(r.opp.team)}: ${r.won ? "W" : "L"} ${r.score} (${VB.f1(r.perf)})</title></circle>`).join("");
+    document.getElementById("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Match performance chart">${grid}
+      <line x1="${pad}" x2="${W - pad}" y1="${y(t.adjpm)}" y2="${y(t.adjpm)}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>${dots}</svg>`;
+  }
+
+  const cols = [
+    { key: "date", label: "Date", cls: "l", html: (r) => VB.fmtDate(r.date) },
+    { key: "opp", label: "Opponent", cls: "l", html: (r) =>
+        `${r.venue === "A" ? "at " : r.venue === "N" ? "vs " : ""}${VB.teamLink(r.opp)}${VB.rk(r.opp.rk.adjpm)}${r.g.conf ? "" : ' <span class="muted">(nc)</span>'}` },
+    { key: "res", label: "Result", cls: "l", html: (r) => r.g.played
+        ? `<span class="${r.won ? "W" : "L"}">${r.won ? "W" : "L"}</span> ${r.score} <span class="muted">${r.sets}</span>`
+        : `<span class="muted">Proj. ${r.pWin >= 0.5 ? "W" : "L"} ${r.pred}</span>` },
+    { key: "pw", label: "Win prob", title: "Pre-match win probability using current ratings", html: (r) => VB.pct(r.pWin) },
+    { key: "perf", label: "Perf", sep: true, title: "Single-match performance on the AdjPM scale", html: (r) => r.perf == null ? "" : VB.f1(r.perf) },
+    { key: "hf", label: "Hit%", html: (r) => r.hitFor == null ? "" : VB.hit(r.hitFor) },
+    { key: "ha", label: "Opp hit%", html: (r) => r.hitAg == null ? "" : VB.hit(r.hitAg) },
+  ];
+  const el = document.getElementById("sched");
+  el.innerHTML = `<table class="data"><thead><tr>${cols.map((c) => `<th class="${c.cls || ""} ${c.sep ? "sep" : ""}" title="${c.title || ""}">${c.label}</th>`).join("")}</tr></thead>
+    <tbody>${mine.map((r) => `<tr>${cols.map((c) => `<td class="${c.cls || ""} ${c.sep ? "sep" : ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DigMetrics · Women's College Volleyball Ratings</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Team Ratings</h1>
+  <p class="sub">Opponent- and venue-adjusted. <b>AdjPM</b> is expected point margin per 100 rallies against an average team on a neutral floor.</p>
+  <div class="controls">
+    <input id="q" type="search" placeholder="Find a team…" aria-label="Find a team">
+    <select id="conf" aria-label="Conference"><option value="">All conferences</option></select>
+  </div>
+  <div class="tablewrap" id="tbl"></div>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  await VB.chrome("index.html");
+  const { teams } = await VB.load("ratings");
+  const confs = [...new Set(teams.map((t) => t.conf))].sort();
+  const sel = document.getElementById("conf");
+  confs.forEach((c) => sel.insertAdjacentHTML("beforeend", `<option>${VB.esc(c)}</option>`));
+
+  const num = (key, fmt, desc = true, extra = {}) => ({
+    key, desc, get: (t) => t[key], html: (t) => `${fmt(t[key])}${VB.rk(t.rk[key])}`, ...extra,
+  });
+  const cols = [
+    { key: "rank", label: "Rk", get: (t) => t.rk.adjpm, desc: false, html: (t) => t.rk.adjpm },
+    { key: "team", label: "Team", cls: "l", get: (t) => t.team, desc: false, html: (t) => VB.teamLink(t) },
+    { key: "conf", label: "Conf", cls: "l", get: (t) => t.conf, desc: false, html: (t) => VB.confLink(t.conf) },
+    { key: "wl", label: "W-L", cls: "c", get: (t) => t.w / Math.max(1, t.w + t.l), html: (t) => `${t.w}-${t.l}` },
+    { key: "adjpm", label: "AdjPM", get: (t) => t.adjpm, title: "Adjusted point margin per 100 rallies",
+      html: (t) => `<b>${VB.f1(t.adjpm)}</b>` },
+    num("adj_o", VB.hit, true, { label: "AdjO", sep: true, title: "Adjusted hitting % (higher is better)" }),
+    num("adj_d", VB.hit, false, { label: "AdjD", title: "Adjusted opponent hitting % (lower is better)" }),
+    num("luck", VB.luck, true, { label: "Luck", sep: true, title: "Actual win% minus expected win% from match-level predictions" }),
+    num("sos", VB.f1, true, { label: "AdjPM", sep: true, title: "Average opponent AdjPM" }),
+    num("opp_o", VB.hit, true, { label: "OppO", title: "Average opponent AdjO" }),
+    num("opp_d", VB.hit, false, { label: "OppD", title: "Average opponent AdjD" }),
+    num("ncsos", VB.f1, true, { label: "NCSOS", sep: true, title: "Average non-conference opponent AdjPM" }),
+  ];
+  for (const c of cols) if (!c.label) c.label = c.key;
+  const groups = [{ label: "", span: 5 }, { label: "Attack efficiency", span: 2, sep: true },
+                  { label: "", span: 1, sep: true }, { label: "Strength of schedule", span: 3, sep: true },
+                  { label: "", span: 1, sep: true }];
+  const tbl = VB.sortableTable(document.getElementById("tbl"), cols, teams, { key: "rank", asc: true },
+    { groups, rowClass: (t) => (t.rk.adjpm <= 25 ? "top25" : "") });
+
+  const q = document.getElementById("q");
+  const apply = () => {
+    const s = q.value.trim().toLowerCase(), c = sel.value;
+    tbl.setRows(teams.filter((t) => (!c || t.conf === c) && (!s || t.team.toLowerCase().includes(s))));
+  };
+  q.addEventListener("input", apply);
+  sel.addEventListener("change", apply);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matches · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Matchup predictor</h1>
+  <div class="matchup">
+    <div class="controls">
+      <select id="ta" aria-label="Team A"></select>
+      <select id="venue" aria-label="Venue">
+        <option value="neutral">vs (neutral)</option>
+        <option value="home">hosts</option>
+        <option value="away">at</option>
+      </select>
+      <select id="tb" aria-label="Team B"></select>
+    </div>
+    <div class="result" id="mres"></div>
+  </div>
+
+  <h1>Matches by day</h1>
+  <div class="controls">
+    <button id="prev" aria-label="Previous day">&larr;</button>
+    <select id="day" aria-label="Date"></select>
+    <button id="next" aria-label="Next day">&rarr;</button>
+    <span class="muted" id="daynote"></span>
+  </div>
+  <div class="tablewrap" id="tbl"></div>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const meta = await VB.chrome("games.html");
+  const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
+  const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
+  const N = teams.length;
+
+  // ---- matchup tool ----
+  const ta = document.getElementById("ta"), tb = document.getElementById("tb"), venue = document.getElementById("venue");
+  const alpha = teams.slice().sort((a, b) => a.team.localeCompare(b.team));
+  for (const s of [ta, tb]) alpha.forEach((t) => s.insertAdjacentHTML("beforeend", `<option value="${t.slug}">${VB.esc(t.team)} (${t.rk.adjpm})</option>`));
+  ta.value = teams[0].slug; tb.value = teams[1].slug;
+  const bySlug = Object.fromEntries(teams.map((t) => [t.slug, t]));
+  function runMatchup() {
+    const a = bySlug[ta.value], b = bySlug[tb.value];
+    const pr = VB.predict(meta, a, b, venue.value);
+    const fav = pr.win >= 0.5 ? a : b, favP = Math.max(pr.win, 1 - pr.win);
+    document.getElementById("mres").innerHTML = `<div>
+        <div class="big">${VB.teamLink(fav)} ${VB.pct(favP)}</div>
+        <div class="muted" style="margin-top:4px">
+          Most likely result: <b>${fav === a ? VB.likely(pr.outcomes, true) : VB.likely(pr.outcomes, false).split("-").reverse().join("-")}</b> ·
+          ${VB.esc(a.team)} wins a 25-pt set ${VB.pct(pr.sets)} · rally win ${VB.pct(pr.p, 1)} ·
+          expected margin ${VB.f1(pr.margin)} pts/100 rallies for ${VB.esc(a.team)}
+        </div></div>
+      <div>${VB.distHTML(pr.outcomes)}<div class="muted" style="font-size:11px;text-align:center">Set score from ${VB.esc(a.team)}'s side</div></div>`;
+  }
+  [ta, tb, venue].forEach((s) => s.addEventListener("change", runMatchup));
+  runMatchup();
+
+  // ---- day view ----
+  const days = [...new Set(games.map((g) => g.date))].sort();
+  const daySel = document.getElementById("day");
+  days.forEach((d) => daySel.insertAdjacentHTML("beforeend", `<option value="${d}">${VB.fmtDateLong(d)}</option>`));
+  daySel.value = VB.param("d") || days.find((d) => d > meta.as_of) || meta.as_of;
+
+  const watch = (a, b, pHome) => {
+    const quality = 1 - (a.rk.adjpm + b.rk.adjpm - 2) / (2 * (N - 1));
+    const close = 1 - Math.abs(2 * pHome - 1);
+    return Math.round(100 * quality * quality * Math.sqrt(close));
+  };
+
+  function renderDay() {
+    const d = daySel.value;
+    const list = games.filter((g) => g.date === d).map((g) => {
+      const h = byName[g.home], a = byName[g.away];
+      return { g, h, a, watch: watch(h, a, g.p_home) };
+    }).sort((x, y) => y.watch - x.watch);
+    const played = list.filter((r) => r.g.played).length;
+    const upsets = list.filter((r) => r.g.played && ((r.g.hs > r.g.as) !== (r.g.p_home >= 0.5))).length;
+    const correct = played - upsets;
+    document.getElementById("daynote").textContent = played
+      ? `${list.length} matches · favorites ${correct}-${upsets}`
+      : `${list.length} matches · projections`;
+    const cols = [
+      { label: "Match", cls: "l", html: (r) => `${VB.teamLink(r.a)}${VB.rk(r.a.rk.adjpm)} ${r.g.neutral ? "vs" : "at"} ${VB.teamLink(r.h)}${VB.rk(r.h.rk.adjpm)}` },
+      { label: "Prediction", cls: "l", html: (r) => {
+          const hf = r.g.p_home >= 0.5, fav = hf ? r.h : r.a;
+          const sc = VB.likely(r.g.outcomes, hf);
+          return `${VB.esc(fav.team)} ${hf ? sc : sc.split("-").reverse().join("-")} (${VB.pct(Math.max(r.g.p_home, 1 - r.g.p_home))})`;
+        } },
+      { label: "Result", cls: "l", html: (r) => {
+          if (!r.g.played) return "";
+          const hw = r.g.hs > r.g.as, w = hw ? r.h : r.a;
+          const upset = hw !== (r.g.p_home >= 0.5);
+          const sets = r.g.sets.map(([h, a]) => (hw ? `${h}-${a}` : `${a}-${h}`)).join(", ");
+          return `${upset ? '<b class="neg">Upset:</b> ' : ""}${VB.esc(w.team)} ${hw ? r.g.hs + "-" + r.g.as : r.g.as + "-" + r.g.hs} <span class="muted">${sets}</span>`;
+        } },
+      { label: "Watch", title: "Watchability: team quality × projected closeness (0–100)", html: (r) => r.watch },
+    ];
+    document.getElementById("tbl").innerHTML = `<table class="data"><thead><tr>${cols.map((c) => `<th class="${c.cls || ""}" title="${c.title || ""}">${c.label}</th>`).join("")}</tr></thead>
+      <tbody>${list.map((r) => `<tr>${cols.map((c) => `<td class="${c.cls || ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  }
+  daySel.addEventListener("change", renderDay);
+  const step = (k) => { const i = days.indexOf(daySel.value) + k; if (i >= 0 && i < days.length) { daySel.value = days[i]; renderDay(); } };
+  document.getElementById("prev").onclick = () => step(-1);
+  document.getElementById("next").onclick = () => step(1);
+  renderDay();
+})();
+</script>
+</body>
+</html>

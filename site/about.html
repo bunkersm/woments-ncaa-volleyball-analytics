@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Methodology · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="prose">
+  <h1>Methodology</h1>
+
+  <h2>Why points, not wins</h2>
+  <p>Volleyball uses rally scoring: every rally produces exactly one point. That makes the
+  <em>rally</em> the natural possession, the same way a possession is the unit in basketball tempo-free stats.
+  A team's share of rallies won says far more about its strength than its win-loss record, because a 3-0 win
+  with sets of 25-23 is much closer than one with sets of 25-12.</p>
+
+  <h2>AdjPM: the headline rating</h2>
+  <p>For every match we model the home team's share of points as</p>
+  <p><code>logit(P(win rally)) = r<sub>home</sub> − r<sub>away</sub> + HCA</code></p>
+  <p>(with HCA dropped at neutral sites) and fit every team's strength <code>r</code> at once with weighted logistic regression,
+  where each match is weighted by the rallies played. Fitting everyone together is what makes the ratings
+  <em>opponent-adjusted</em>: beating good teams counts for more. A small ridge penalty pulls teams with
+  few matches toward average, so early-season ratings don't swing wildly.</p>
+  <p>The rating is reported as <b>AdjPM</b>: expected point margin per 100 rallies against an average
+  Division I team on a neutral floor. A team at +10 would be expected to win about 55 of every 100 rallies against that team.
+  The current home-court advantage is <b id="hca">—</b> points per 100 rallies.</p>
+
+  <h2>AdjO and AdjD: attack efficiency</h2>
+  <p>Hitting percentage, <code>(kills − errors) / attempts</code>, is the most stable box-score measure of how well
+  a team attacks and defends. Each team-match is modelled as</p>
+  <p><code>hit% = μ + O<sub>attacker</sub> + D<sub>defender</sub> + home edge</code></p>
+  <p>weighted by attack attempts. <b>AdjO</b> is the hitting percentage a team would post against an average defence;
+  <b>AdjD</b> is what an average offence would hit against them (lower is better).
+  The average D-I hitting percentage in this data set is <b id="mu">—</b>.</p>
+
+  <h2>From rallies to sets to matches</h2>
+  <p>A rally-win probability turns into exact set and match probabilities. We compute the probability of
+  winning a set to 25 (win by two), and the deciding fifth set to 15, with a small dynamic program, then combine the
+  sets into a best-of-five. That gives the full distribution of 3-0, 3-1 and 3-2 results behind every prediction.
+  Rallies are treated as independent of who is serving, a simplification that barely affects set-level probabilities.</p>
+
+  <h2>Other columns</h2>
+  <ul>
+    <li><b>Luck</b>: actual winning percentage minus the expected winning percentage from match-by-match predictions.
+      Teams that keep winning close fifth sets show up as lucky; that usually doesn't last.</li>
+    <li><b>SOS</b>: the average AdjPM of every opponent played. <b>OppO</b> and <b>OppD</b> are average opponent AdjO and AdjD.
+      <b>NCSOS</b> counts only non-conference opponents.</li>
+    <li><b>Perf</b> (team pages): a single match's result on the AdjPM scale, adjusted for opponent and venue.</li>
+    <li><b>Watch</b> (match pages): team quality multiplied by projected closeness, from 0 to 100.</li>
+  </ul>
+
+  <h2>Known limits</h2>
+  <ul>
+    <li>Ratings are computed from completed matches only; there is no preseason prior yet, so early-season numbers are noisy.</li>
+    <li>All matches count equally unless recency weighting is switched on when the ratings are built.</li>
+    <li>Win probabilities for matches already played use end-of-season ratings, so they are not true pre-match forecasts.</li>
+  </ul>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const meta = await VB.chrome("about.html");
+  document.getElementById("hca").textContent = VB.f1(meta.hca_pm);
+  document.getElementById("mu").textContent = VB.hit(meta.hit_mu);
+})();
+</script>
+</body>
+</html>

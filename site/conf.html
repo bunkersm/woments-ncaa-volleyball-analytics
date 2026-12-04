@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conferences · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1 id="title">Conference Ratings</h1>
+  <p class="sub" id="sub"></p>
+  <div class="tablewrap" id="tbl"></div>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  await VB.chrome("conf.html");
+  const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
+  const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
+  const c = VB.param("c");
+  const el = document.getElementById("tbl");
+
+  if (!c) {
+    document.getElementById("sub").textContent = "Average AdjPM of member teams, and how each league fared outside conference play.";
+    const confs = {};
+    for (const t of teams) (confs[t.conf] ??= { conf: t.conf, teams: [] }).teams.push(t);
+    for (const g of games) {
+      if (!g.played || g.conf) continue;
+      const hw = g.hs > g.as;
+      for (const [name, won] of [[g.home, hw], [g.away, !hw]]) {
+        const k = confs[byName[name].conf];
+        k[won ? "ncw" : "ncl"] = (k[won ? "ncw" : "ncl"] || 0) + 1;
+      }
+    }
+    const rows = Object.values(confs).map((k) => {
+      const s = k.teams.slice().sort((a, b) => b.adjpm - a.adjpm);
+      return { ...k, n: s.length, avg: s.reduce((x, t) => x + t.adjpm, 0) / s.length, best: s[0],
+               top25: s.filter((t) => t.rk.adjpm <= 25).length, ncw: k.ncw || 0, ncl: k.ncl || 0 };
+    });
+    rows.sort((a, b) => b.avg - a.avg).forEach((r, i) => (r.rank = i + 1));
+    VB.sortableTable(el, [
+      { key: "rank", label: "Rk", get: (r) => r.rank, desc: false, html: (r) => r.rank },
+      { key: "conf", label: "Conference", cls: "l", get: (r) => r.conf, desc: false, html: (r) => VB.confLink(r.conf) },
+      { key: "n", label: "Teams", get: (r) => r.n, html: (r) => r.n },
+      { key: "avg", label: "Avg AdjPM", get: (r) => r.avg, html: (r) => `<b>${VB.f1(r.avg)}</b>` },
+      { key: "top25", label: "Top 25", get: (r) => r.top25, html: (r) => r.top25 },
+      { key: "nc", label: "Non-conf W-L", cls: "c", get: (r) => r.ncw / Math.max(1, r.ncw + r.ncl), html: (r) => `${r.ncw}-${r.ncl}` },
+      { key: "best", label: "Best team", cls: "l", get: (r) => r.best.adjpm, html: (r) => `${VB.teamLink(r.best)}${VB.rk(r.best.rk.adjpm)}` },
+    ], rows, { key: "rank", asc: true });
+    return;
+  }
+
+  document.getElementById("title").textContent = c;
+  document.title = `${c} · DigMetrics`;
+  const members = teams.filter((t) => t.conf === c);
+  const proj = Object.fromEntries(members.map((t) => [t.team, { w: t.cw, l: t.cl, left: 0 }]));
+  for (const g of games) {
+    if (g.played || !g.conf || !proj[g.home]) continue;
+    proj[g.home].w += g.p_home; proj[g.home].l += 1 - g.p_home; proj[g.home].left++;
+    proj[g.away].w += 1 - g.p_home; proj[g.away].l += g.p_home; proj[g.away].left++;
+  }
+  const anyLeft = Object.values(proj).some((p) => p.left);
+  document.getElementById("sub").innerHTML = anyLeft
+    ? "Projected final conference record adds each remaining conference match's win probability."
+    : "Final conference standings.";
+  VB.sortableTable(el, [
+    { key: "team", label: "Team", cls: "l", get: (t) => t.team, desc: false, html: (t) => VB.teamLink(t) },
+    { key: "conf", label: "Conf", cls: "c", get: (t) => t.cw / Math.max(1, t.cw + t.cl), html: (t) => `${t.cw}-${t.cl}` },
+    ...(anyLeft ? [{ key: "proj", label: "Proj. conf", cls: "c", get: (t) => proj[t.team].w,
+        html: (t) => `${proj[t.team].w.toFixed(1)}-${proj[t.team].l.toFixed(1)}` }] : []),
+    { key: "wl", label: "Overall", cls: "c", get: (t) => t.w / Math.max(1, t.w + t.l), html: (t) => `${t.w}-${t.l}` },
+    { key: "adjpm", label: "AdjPM", sep: true, get: (t) => t.adjpm, html: (t) => `<b>${VB.f1(t.adjpm)}</b>${VB.rk(t.rk.adjpm)}` },
+    { key: "adj_o", label: "AdjO", get: (t) => t.adj_o, html: (t) => `${VB.hit(t.adj_o)}${VB.rk(t.rk.adj_o)}` },
+    { key: "adj_d", label: "AdjD", desc: false, get: (t) => t.adj_d, html: (t) => `${VB.hit(t.adj_d)}${VB.rk(t.rk.adj_d)}` },
+    { key: "sos", label: "SOS", get: (t) => t.sos, html: (t) => `${VB.f1(t.sos)}${VB.rk(t.rk.sos)}` },
+  ], members, anyLeft ? { key: "proj" } : { key: "conf" });
+})();
+</script>
+</body>
+</html>
