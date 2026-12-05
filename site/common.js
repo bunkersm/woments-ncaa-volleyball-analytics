@@ -69,7 +69,7 @@ const VB = (() => {
   // ---- layout ----
   async function chrome(active) {
     const { meta } = await load("ratings");
-    const links = [["index.html", "Ratings"], ["games.html", "Matches"], ["conf.html", "Conferences"], ["about.html", "Methodology"]];
+    const links = [["index.html", "Ratings"], ["games.html", "Matches"], ["matchup.html", "Compare"], ["conf.html", "Conferences"], ["about.html", "Methodology"]];
     const nav = links.map(([h, l]) => `<a href="${h}" class="${h === active ? "active" : ""}">${l}</a>`).join("");
     const header = document.createElement("header");
     header.className = "site";
@@ -130,6 +130,87 @@ const VB = (() => {
 
   const param = (k) => new URLSearchParams(location.search).get(k);
 
+  // ---- excitement ----
+  // Pre-match excitement, 0-100: how good both teams are (weighted toward the weaker one,
+  // since a mismatch with one great team isn't must-watch) times how competitive it should be.
+  function excitement(a, b, pHome, outcomes, nTeams) {
+    const pct = (t) => 1 - (t.rk.adjpm - 1) / (nTeams - 1);
+    const pa = pct(a), pb = pct(b);
+    const quality = 0.6 * Math.min(pa, pb) + 0.4 * (pa + pb) / 2;
+    const close = 1 - Math.abs(2 * pHome - 1);
+    const five = (outcomes["3-2"] + outcomes["2-3"]) / 0.375; // 0.375 = most likely a 5-setter can be
+    const comp = 0.6 * close + 0.4 * Math.min(1, five);
+    const score = Math.round(100 * quality ** 1.5 * (0.35 + 0.65 * comp));
+    return { score, quality, close, five: outcomes["3-2"] + outcomes["2-3"] };
+  }
+  const exciteLabel = (s) => (s >= 75 ? "Must watch" : s >= 55 ? "Worth watching" : s >= 35 ? "Decent" : "");
+
+  // Post-match: was it a thriller? The fifth set went the distance (decided by two),
+  // or at least two sets went past their target score. Tags about one match in nine.
+  function thriller(g) {
+    if (!g.played) return false;
+    const extra = g.sets.filter(([h, a], i) => Math.max(h, a) > (i === 4 ? 15 : 25)).length;
+    const last = g.sets[g.sets.length - 1];
+    return (g.sets.length === 5 && Math.abs(last[0] - last[1]) <= 2) || extra >= 2;
+  }
+
+  // ---- per-team box-score aggregates (with ranks across all teams) ----
+  const STAT_SPEC = {
+    // key: [label, higher is better, formatter]
+    hit: ["Hitting %", true, (x) => hit(x)],
+    opp_hit: ["Opp. hitting %", false, (x) => hit(x)],
+    kps: ["Kills / set", true, (x) => x.toFixed(2)],
+    aps: ["Aces / set", true, (x) => x.toFixed(2)],
+    seps: ["Serve errors / set", false, (x) => x.toFixed(2)],
+    bps: ["Blocks / set", true, (x) => x.toFixed(2)],
+    dps: ["Digs / set", true, (x) => x.toFixed(2)],
+    ptw: ["Points won", true, (x) => pct(x, 1)],
+    setw: ["Sets won", true, (x) => pct(x, 1)],
+  };
+  let statCache = null;
+  function teamStats(games) {
+    if (statCache) return statCache;
+    const acc = {};
+    const get = (t) => (acc[t] ??= { sets: 0, boxSets: 0, sw: 0, pf: 0, pa: 0, k: 0, e: 0, ta: 0, ok: 0, oe: 0, ota: 0, ace: 0, se: 0, blk: 0, dig: 0 });
+    for (const g of games) {
+      if (!g.played) continue;
+      for (const [me, side, other] of [[g.home, "home", "away"], [g.away, "away", "home"]]) {
+        const a = get(me), n = g.sets.length;
+        a.sets += n;
+        a.sw += side === "home" ? g.hs : g.as;
+        a.pf += side === "home" ? g.hp : g.ap;
+        a.pa += side === "home" ? g.ap : g.hp;
+        if (g.box) {
+          const b = g.box[side], o = g.box[other];
+          a.boxSets += n;
+          a.k += b.k; a.e += b.e; a.ta += b.ta; a.ace += b.ace; a.se += b.se; a.blk += b.blk; a.dig += b.dig;
+          a.ok += o.k; a.oe += o.e; a.ota += o.ta;
+        }
+      }
+    }
+    const out = {};
+    for (const [t, a] of Object.entries(acc)) {
+      const bs = Math.max(1, a.boxSets);
+      out[t] = {
+        hit: a.ta ? (a.k - a.e) / a.ta : null, opp_hit: a.ota ? (a.ok - a.oe) / a.ota : null,
+        kps: a.k / bs, aps: a.ace / bs, seps: a.se / bs, bps: a.blk / bs, dps: a.dig / bs,
+        ptw: a.pf / Math.max(1, a.pf + a.pa), setw: a.sw / Math.max(1, a.sets), rk: {},
+      };
+    }
+    for (const [k, [, desc]] of Object.entries(STAT_SPEC)) {
+      Object.entries(out).filter(([, s]) => s[k] != null)
+        .sort((x, y) => (desc ? y[1][k] - x[1][k] : x[1][k] - y[1][k]))
+        .forEach(([t], i) => (out[t].rk[k] = i + 1));
+    }
+    return (statCache = out);
+  }
+
+  // Link to the matchup page. away/home are team objects; neutral flag; optional date picks a specific match.
+  const matchupHref = (away, home, neutral, date) =>
+    `matchup.html?away=${encodeURIComponent(away.slug)}&home=${encodeURIComponent(home.slug)}` +
+    (neutral ? "&n=1" : "") + (date ? `&d=${date}` : "");
+
   return { load, sigmoid, pm100, setWin, outcomes, predict, likely, f1, f2, hit, pct, luck, rk, esc,
-           teamLink, confLink, fmtDate, fmtDateLong, cls, chrome, sortableTable, distHTML, param };
+           teamLink, confLink, fmtDate, fmtDateLong, cls, chrome, sortableTable, distHTML, param,
+           excitement, exciteLabel, thriller, teamStats, STAT_SPEC, matchupHref };
 })();

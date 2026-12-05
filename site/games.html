@@ -8,7 +8,22 @@
 </head>
 <body>
 <main>
-  <h1>Matchup predictor</h1>
+  <h1>Matches</h1>
+  <div class="controls">
+    <button id="prev" type="button" aria-label="Previous day">&larr;</button>
+    <select id="day" aria-label="Date"></select>
+    <button id="next" type="button" aria-label="Next day">&rarr;</button>
+    <span class="muted" id="daynote"></span>
+  </div>
+
+  <h2 id="feathead">Best matchups</h2>
+  <p class="sub">Ranked by excitement (0–100): how good both teams are, how close the prediction is, and the chance it goes five sets. Click any match to compare the teams.</p>
+  <div class="featured" id="featured"></div>
+
+  <h2>All matches</h2>
+  <div class="tablewrap" id="tbl"></div>
+
+  <h2>Matchup predictor</h2>
   <div class="matchup">
     <div class="controls">
       <select id="ta" aria-label="Team A"></select>
@@ -18,18 +33,10 @@
         <option value="away">at</option>
       </select>
       <select id="tb" aria-label="Team B"></select>
+      <a id="full" href="#">Full comparison &rarr;</a>
     </div>
     <div class="result" id="mres"></div>
   </div>
-
-  <h1>Matches by day</h1>
-  <div class="controls">
-    <button id="prev" aria-label="Previous day">&larr;</button>
-    <select id="day" aria-label="Date"></select>
-    <button id="next" aria-label="Next day">&rarr;</button>
-    <span class="muted" id="daynote"></span>
-  </div>
-  <div class="tablewrap" id="tbl"></div>
 </main>
 <script src="common.js"></script>
 <script>
@@ -37,78 +44,107 @@
   const meta = await VB.chrome("games.html");
   const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
   const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
-  const N = teams.length;
-
-  // ---- matchup tool ----
-  const ta = document.getElementById("ta"), tb = document.getElementById("tb"), venue = document.getElementById("venue");
-  const alpha = teams.slice().sort((a, b) => a.team.localeCompare(b.team));
-  for (const s of [ta, tb]) alpha.forEach((t) => s.insertAdjacentHTML("beforeend", `<option value="${t.slug}">${VB.esc(t.team)} (${t.rk.adjpm})</option>`));
-  ta.value = teams[0].slug; tb.value = teams[1].slug;
   const bySlug = Object.fromEntries(teams.map((t) => [t.slug, t]));
-  function runMatchup() {
-    const a = bySlug[ta.value], b = bySlug[tb.value];
-    const pr = VB.predict(meta, a, b, venue.value);
-    const fav = pr.win >= 0.5 ? a : b, favP = Math.max(pr.win, 1 - pr.win);
-    document.getElementById("mres").innerHTML = `<div>
-        <div class="big">${VB.teamLink(fav)} ${VB.pct(favP)}</div>
-        <div class="muted" style="margin-top:4px">
-          Most likely result: <b>${fav === a ? VB.likely(pr.outcomes, true) : VB.likely(pr.outcomes, false).split("-").reverse().join("-")}</b> ·
-          ${VB.esc(a.team)} wins a 25-pt set ${VB.pct(pr.sets)} · rally win ${VB.pct(pr.p, 1)} ·
-          expected margin ${VB.f1(pr.margin)} pts/100 rallies for ${VB.esc(a.team)}
-        </div></div>
-      <div>${VB.distHTML(pr.outcomes)}<div class="muted" style="font-size:11px;text-align:center">Set score from ${VB.esc(a.team)}'s side</div></div>`;
-  }
-  [ta, tb, venue].forEach((s) => s.addEventListener("change", runMatchup));
-  runMatchup();
+  const N = teams.length;
+  const { esc } = VB;
 
   // ---- day view ----
   const days = [...new Set(games.map((g) => g.date))].sort();
   const daySel = document.getElementById("day");
   days.forEach((d) => daySel.insertAdjacentHTML("beforeend", `<option value="${d}">${VB.fmtDateLong(d)}</option>`));
-  daySel.value = VB.param("d") || days.find((d) => d > meta.as_of) || meta.as_of;
+  const upcoming = days.find((d) => d > meta.as_of);
+  daySel.value = days.includes(VB.param("d")) ? VB.param("d") : upcoming || meta.as_of;
 
-  const watch = (a, b, pHome) => {
-    const quality = 1 - (a.rk.adjpm + b.rk.adjpm - 2) / (2 * (N - 1));
-    const close = 1 - Math.abs(2 * pHome - 1);
-    return Math.round(100 * quality * quality * Math.sqrt(close));
+  const favText = (g, h, a) => {
+    const hf = g.p_home >= 0.5, fav = hf ? h : a, sc = VB.likely(g.outcomes, hf);
+    return `${esc(fav.team)} ${hf ? sc : sc.split("-").reverse().join("-")}`;
+  };
+  const resultHTML = (r) => {
+    const g = r.g;
+    if (!g.played) return "";
+    const hw = g.hs > g.as, w = hw ? r.h : r.a;
+    const sets = g.sets.map(([h, a]) => (hw ? `${h}-${a}` : `${a}-${h}`)).join(", ");
+    return `${esc(w.team)} ${Math.max(g.hs, g.as)}-${Math.min(g.hs, g.as)} <span class="muted">${sets}</span>` +
+      (r.upset ? '<span class="tag neg">Upset</span>' : "") + (VB.thriller(g) ? '<span class="tag">Thriller</span>' : "");
   };
 
   function renderDay() {
     const d = daySel.value;
+    history.replaceState(null, "", `games.html?d=${d}`);
     const list = games.filter((g) => g.date === d).map((g) => {
       const h = byName[g.home], a = byName[g.away];
-      return { g, h, a, watch: watch(h, a, g.p_home) };
-    }).sort((x, y) => y.watch - x.watch);
-    const played = list.filter((r) => r.g.played).length;
-    const upsets = list.filter((r) => r.g.played && ((r.g.hs > r.g.as) !== (r.g.p_home >= 0.5))).length;
-    const correct = played - upsets;
-    document.getElementById("daynote").textContent = played
-      ? `${list.length} matches · favorites ${correct}-${upsets}`
+      const ex = VB.excitement(a, h, g.p_home, g.outcomes, N);
+      return { g, h, a, ex, href: VB.matchupHref(a, h, g.neutral, g.date),
+               upset: g.played && (g.hs > g.as) !== (g.p_home >= 0.5) };
+    }).sort((x, y) => y.ex.score - x.ex.score);
+
+    const played = list.filter((r) => r.g.played);
+    const upsets = played.filter((r) => r.upset).length;
+    const thrillers = played.filter((r) => VB.thriller(r.g)).length;
+    document.getElementById("daynote").textContent = !list.length ? "No matches"
+      : played.length ? `${list.length} matches · favorites ${played.length - upsets}-${upsets} · ${thrillers} thriller${thrillers === 1 ? "" : "s"}`
       : `${list.length} matches · projections`;
+
+    // featured cards
+    const top = list.slice(0, Math.min(3, list.length));
+    document.getElementById("feathead").style.display = top.length ? "" : "none";
+    document.getElementById("featured").innerHTML = top.map((r) => {
+      const pA = 1 - r.g.p_home;
+      return `<a class="fcard" href="${r.href}">
+        <div class="top"><div class="teams">${esc(r.a.team)}<span class="rk">${r.a.rk.adjpm}</span><br>
+          <span class="muted" style="font-weight:400">${r.g.neutral ? "vs" : "at"}</span> ${esc(r.h.team)}<span class="rk">${r.h.rk.adjpm}</span></div>
+          <div class="escore" title="Excitement">${r.ex.score}</div></div>
+        <div class="split"><div class="sa" style="width:${100 * pA}%"></div><div class="sb" style="width:${100 - 100 * pA}%"></div></div>
+        <div class="meta">${VB.pct(pA)} – ${VB.pct(1 - pA)} · ${favText(r.g, r.h, r.a)} projected · five sets ${VB.pct(r.ex.five)}
+          ${VB.exciteLabel(r.ex.score) ? `<span class="tag hot">${VB.exciteLabel(r.ex.score)}</span>` : ""}</div>
+        ${r.g.played ? `<div class="meta"><b>Final:</b> ${resultHTML(r)}</div>` : ""}
+        <div class="cta">Compare the teams &rarr;</div></a>`;
+    }).join("");
+
     const cols = [
-      { label: "Match", cls: "l", html: (r) => `${VB.teamLink(r.a)}${VB.rk(r.a.rk.adjpm)} ${r.g.neutral ? "vs" : "at"} ${VB.teamLink(r.h)}${VB.rk(r.h.rk.adjpm)}` },
-      { label: "Prediction", cls: "l", html: (r) => {
-          const hf = r.g.p_home >= 0.5, fav = hf ? r.h : r.a;
-          const sc = VB.likely(r.g.outcomes, hf);
-          return `${VB.esc(fav.team)} ${hf ? sc : sc.split("-").reverse().join("-")} (${VB.pct(Math.max(r.g.p_home, 1 - r.g.p_home))})`;
-        } },
-      { label: "Result", cls: "l", html: (r) => {
-          if (!r.g.played) return "";
-          const hw = r.g.hs > r.g.as, w = hw ? r.h : r.a;
-          const upset = hw !== (r.g.p_home >= 0.5);
-          const sets = r.g.sets.map(([h, a]) => (hw ? `${h}-${a}` : `${a}-${h}`)).join(", ");
-          return `${upset ? '<b class="neg">Upset:</b> ' : ""}${VB.esc(w.team)} ${hw ? r.g.hs + "-" + r.g.as : r.g.as + "-" + r.g.hs} <span class="muted">${sets}</span>`;
-        } },
-      { label: "Watch", title: "Watchability: team quality × projected closeness (0–100)", html: (r) => r.watch },
+      { key: "ex", label: "Excitement", get: (r) => r.ex.score, title: "0–100: team quality × projected closeness",
+        html: (r) => `<b>${r.ex.score}</b>` },
+      { key: "match", label: "Match", cls: "l", get: (r) => r.a.team, desc: false,
+        html: (r) => `${VB.teamLink(r.a)}${VB.rk(r.a.rk.adjpm)} ${r.g.neutral ? "vs" : "at"} ${VB.teamLink(r.h)}${VB.rk(r.h.rk.adjpm)}` },
+      { key: "pred", label: "Prediction", cls: "l", get: (r) => Math.max(r.g.p_home, 1 - r.g.p_home),
+        html: (r) => `${favText(r.g, r.h, r.a)} (${VB.pct(Math.max(r.g.p_home, 1 - r.g.p_home))})` },
+      { key: "five", label: "5 sets", get: (r) => r.ex.five, title: "Chance the match goes five sets", html: (r) => VB.pct(r.ex.five) },
+      { key: "res", label: "Result", cls: "l", html: resultHTML },
+      { key: "cmp", label: "", cls: "l", html: (r) => `<a href="${r.href}">Compare</a>` },
     ];
-    document.getElementById("tbl").innerHTML = `<table class="data"><thead><tr>${cols.map((c) => `<th class="${c.cls || ""}" title="${c.title || ""}">${c.label}</th>`).join("")}</tr></thead>
-      <tbody>${list.map((r) => `<tr>${cols.map((c) => `<td class="${c.cls || ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const el = document.getElementById("tbl");
+    if (!list.length) { el.innerHTML = `<p class="sub">No matches on this day.</p>`; return; }
+    VB.sortableTable(el, cols, list, { key: "ex" });
   }
   daySel.addEventListener("change", renderDay);
   const step = (k) => { const i = days.indexOf(daySel.value) + k; if (i >= 0 && i < days.length) { daySel.value = days[i]; renderDay(); } };
   document.getElementById("prev").onclick = () => step(-1);
   document.getElementById("next").onclick = () => step(1);
   renderDay();
+
+  // ---- matchup predictor ----
+  const ta = document.getElementById("ta"), tb = document.getElementById("tb"), venue = document.getElementById("venue");
+  const alpha = teams.slice().sort((a, b) => a.team.localeCompare(b.team));
+  for (const s of [ta, tb]) alpha.forEach((t) => s.insertAdjacentHTML("beforeend", `<option value="${t.slug}">${esc(t.team)} (${t.rk.adjpm})</option>`));
+  ta.value = teams[0].slug; tb.value = teams[1].slug;
+  function runMatchup() {
+    const a = bySlug[ta.value], b = bySlug[tb.value];
+    const pr = VB.predict(meta, a, b, venue.value);
+    const fav = pr.win >= 0.5 ? a : b, favP = Math.max(pr.win, 1 - pr.win);
+    // Matchup page wants away/home: "home" = a hosts, "away" = b hosts.
+    const [away, home] = venue.value === "home" ? [b, a] : [a, b];
+    document.getElementById("full").href = VB.matchupHref(away, home, venue.value === "neutral");
+    document.getElementById("mres").innerHTML = `<div>
+        <div class="big">${VB.teamLink(fav)} ${VB.pct(favP)}</div>
+        <div class="muted" style="margin-top:4px">
+          Most likely result: <b>${fav === a ? VB.likely(pr.outcomes, true) : VB.likely(pr.outcomes, false).split("-").reverse().join("-")}</b> ·
+          ${esc(a.team)} wins a 25-point set ${VB.pct(pr.sets)} · wins ${VB.pct(pr.p, 1)} of rallies ·
+          expected margin ${VB.f1(pr.margin)} points per 100 rallies for ${esc(a.team)}
+        </div></div>
+      <div>${VB.distHTML(pr.outcomes)}<div class="muted" style="font-size:11px;text-align:center">Set score from ${esc(a.team)}'s side</div></div>`;
+  }
+  [ta, tb, venue].forEach((s) => s.addEventListener("change", runMatchup));
+  runMatchup();
 })();
 </script>
 </body>

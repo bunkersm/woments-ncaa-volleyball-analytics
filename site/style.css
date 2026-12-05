@@ -88,3 +88,46 @@ td.sep, th.sep { border-left: 2px solid var(--line); }
 .prose { max-width: 760px; }
 .prose code { background: var(--row-alt); padding: 1px 4px; border-radius: 3px; }
 footer { max-width: 1180px; margin: 30px auto 20px; padding: 0 16px; color: var(--muted); font-size: 12px; }
+
+/* matchup page */
+h3 { font-size: 15px; margin: 6px 0; }
+.split { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
+.split .sa { background: var(--accent); }
+.split .sb { background: var(--head); }
+.splitlab { display: flex; justify-content: space-between; margin-top: 5px; font-size: 15px; }
+.final { margin: 0 0 14px; font-size: 16px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 7px; border-radius: 10px; margin-left: 6px;
+  background: rgba(181, 70, 43, .12); color: var(--accent); vertical-align: 1px; }
+.tag.neg { background: rgba(178, 58, 58, .12); color: var(--bad); }
+.tag.hot { background: var(--accent); color: #fff; }
+.excite { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
+.escore { font-size: 28px; font-weight: 700; min-width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--head); color: #fff; font-variant-numeric: tabular-nums; }
+table.tape { max-width: 640px; margin: 0 auto; }
+table.tape td { width: 38%; }
+table.tape td.c { width: 24%; font-size: 12.5px; }
+table.tape td.edge { background: rgba(29, 122, 70, .14); font-weight: 650; }
+table.proj td.barcell { width: 30%; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr); } }
+
+/* best matchups on the matches page */
+.featured { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 6px 0 18px; }
+.fcard { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+  color: inherit; border-bottom: 1px solid var(--line); }
+.fcard:hover { border-color: var(--accent); color: inherit; }
+.fcard .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.fcard .teams { font-weight: 650; font-size: 15px; line-height: 1.35; }
+.fcard .escore { font-size: 20px; min-width: 42px; height: 42px; }
+.fcard .meta { font-size: 12.5px; color: var(--muted); }
+.fcard .cta { font-size: 12.5px; color: var(--accent); font-weight: 600; }
+
+/* ranks beside team names outside tables */
+h1 .rk, .fcard .rk { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 4px; }
+header.site nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+header.site nav a { margin-right: 0; }
+@media (max-width: 600px) {
+  table.proj td.barcell { display: none; }
+  table.proj td, table.tape td { white-space: normal; }
+  table.tape td.c { font-size: 11.5px; }
+}
