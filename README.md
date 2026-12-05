@@ -37,7 +37,8 @@ python -m pytest -q
 
 To try things without network access, use `python -m vbrank sample` and build from `data/sample` instead.
 
-`build` options: `--data DIR`, `--out DIR`, `--half-life DAYS` (recency weighting).
+`build` options: `--data DIR` (default `latest`, the newest season in `data/ncaa/`), `--out DIR`, `--half-life DAYS` (recency weighting).
+`fetch` defaults to the current season (the calendar year from July on).
 
 ## Input format
 
@@ -76,6 +77,24 @@ it asks for the set scores, venue and team box score.
 
 Partial ranges: `--start 2026-09-01 --end 2026-09-07`. Other options: `--out`, `--cache`.
 
+## Automatic daily updates
+
+`.github/workflows/update.yml` runs every day at 11:43 UTC from August through December (and on demand from the
+Actions tab, optionally for a specific season). It restores the download cache, fetches new results, rebuilds the
+ratings, and commits `data/ncaa/` and `site/data/` back to the branch it runs on, but only if results actually changed.
+Scheduled runs use the repository's default branch.
+
+The first run has no cache, so it downloads the whole season (about 50 minutes); later runs take a minute or two.
+GitHub drops caches unused for 7 days, so the first run of a new season starts from scratch.
+
+To publish the site automatically:
+
+1. Settings → Pages → Source: **GitHub Actions**.
+2. Settings → Secrets and variables → Actions → Variables: add `DEPLOY_PAGES` = `true`.
+
+After that, each update that changes results also redeploys the site. Until then the update still commits data
+but skips deploying. You can deploy by hand any time with the "Build and deploy site" workflow.
+
 ## Layout
 
 ```
@@ -86,5 +105,6 @@ data/ncaa/     real seasons (teams.csv + matches.csv), committed so the site bui
 site/          static site (HTML + vanilla JS, no build step); site/data/ is generated
 data/sample/   synthetic demo season
 tests/         pytest suite
-.github/workflows/pages.yml  build + deploy to GitHub Pages on push to main
+.github/workflows/update.yml daily fetch + rebuild + commit (and deploy, once enabled)
+.github/workflows/pages.yml  build + deploy to GitHub Pages
 ```

@@ -1,0 +1,84 @@
+name: Daily data update
+
+on:
+  schedule:
+    # 11:43 UTC every day, August through December: after late Pacific and Hawaii matches finish.
+    - cron: "43 11 * 8-12 *"
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "Season year (blank = current season)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    # A first run with an empty cache downloads the whole season (~50 minutes).
+    timeout-minutes: 120
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt pytest
+
+      - run: python -m pytest -q
+
+      # Finished matches never change, so keep every response between runs.
+      # A new cache entry is saved each run; the newest one is restored next time.
+      - name: Restore ncaa.com response cache
+        uses: actions/cache@v4
+        with:
+          path: data/cache/ncaa
+          key: ncaa-cache-${{ github.run_id }}
+          restore-keys: ncaa-cache-
+
+      - name: Fetch new results
+        env:
+          SEASON: ${{ inputs.season }}
+        run: python -m vbrank fetch ${SEASON:+--season "$SEASON"}
+
+      - name: Build ratings
+        run: python -m vbrank build
+
+      - name: Commit if results changed
+        id: commit
+        run: |
+          # SOURCE only carries the retrieval date, so it doesn't count as a change on its own.
+          if [ -z "$(git status --porcelain -- data/ncaa ':!data/ncaa/*/SOURCE')" ]; then
+            echo "No new results."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ncaa site/data
+          git commit -m "Update results through $(date -u +%F)"
+          git pull --rebase --autostash
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  # Commits pushed with the workflow token don't trigger other workflows, so deploy from here.
+  # Set the repository variable DEPLOY_PAGES=true once GitHub Pages is enabled (source: GitHub Actions).
+  deploy:
+    needs: update
+    if: needs.update.outputs.changed == 'true' && vars.DEPLOY_PAGES == 'true'
+    uses: ./.github/workflows/pages.yml
+    with:
+      ref: ${{ github.ref_name }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

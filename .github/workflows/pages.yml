@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Branch or commit to build (blank = the triggering commit)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -16,15 +23,19 @@ concurrency:
 
 jobs:
   build:
+    # Pushes only deploy once Pages is set up (repository variable DEPLOY_PAGES=true).
+    if: github.event_name != 'push' || vars.DEPLOY_PAGES == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q
-      - run: python -m vbrank build --data data/ncaa/2026 --out site/data
+      - run: python -m vbrank build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

@@ -42,3 +42,11 @@ def test_build_recovers_true_strength(tmp_path):
     assert meta["sample"] is True
     ranks = sorted(t["rk"]["adjpm"] for t in ratings["teams"])
     assert ranks == list(range(1, len(ranks) + 1))
+
+
+def test_current_season_rolls_over_in_july():
+    from datetime import date
+    from vbrank.__main__ import current_season
+    assert current_season(date(2026, 12, 5)) == 2026
+    assert current_season(date(2027, 3, 1)) == 2026
+    assert current_season(date(2027, 8, 1)) == 2027
