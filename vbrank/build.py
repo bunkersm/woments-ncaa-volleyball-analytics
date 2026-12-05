@@ -128,6 +128,7 @@ def build(data_dir: Path, out_dir: Path, half_life_days: float | None = None) ->
         "hit_hca": round(af.hca, 4) if af else None,
         "sample": marker.exists(),
         "sample_note": marker.read_text().strip() if marker.exists() else None,
+        "source": (data_dir / "SOURCE").read_text().strip() if (data_dir / "SOURCE").exists() else None,
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -2,9 +2,8 @@
 
 Tempo-free, opponent-adjusted team ratings for NCAA women's volleyball, published as a static website.
 
-> **Status:** the rating engine and site work end to end, but they currently run on a **synthetic demo
-> season** (fictional teams, simulated results) in `data/sample/`. Real NCAA data still needs a loader;
-> see [Getting real data](#getting-real-data).
+Ratings are built from real Division I results and box scores pulled from ncaa.com (`data/ncaa/<season>/`).
+A synthetic demo season (`data/sample/`) is kept for development and tests.
 
 ## What it computes
 
@@ -30,11 +29,13 @@ Full write-up: `site/about.html`.
 
 ```bash
 pip install -r requirements.txt
-python -m vbrank sample            # writes data/sample/ (synthetic season)
-python -m vbrank build             # fits ratings -> site/data/*.json
-python -m http.server -d site 8000 # open http://localhost:8000
+python -m vbrank fetch --season 2026                  # real data -> data/ncaa/2026/
+python -m vbrank build --data data/ncaa/2026          # fits ratings -> site/data/*.json
+python -m http.server -d site 8000                    # open http://localhost:8000
 python -m pytest -q
 ```
+
+To try things without network access, use `python -m vbrank sample` and build from `data/sample` instead.
 
 `build` options: `--data DIR`, `--out DIR`, `--half-life DAYS` (recency weighting).
 
@@ -58,15 +59,30 @@ Add an empty file named `SAMPLE` to a data directory to show the demo banner.
 
 ## Getting real data
 
-The next step is a loader that writes the two CSVs above for a real season. Candidate sources are the
-NCAA's public scoreboard and box-score JSON (ncaa.com) and team stats pages (stats.ncaa.org).
-Please respect each site's terms of use and rate limits.
+`python -m vbrank fetch` downloads a season from the GraphQL service behind ncaa.com's scoreboard
+and game pages (sdataprod.ncaa.com). For each date it asks for that day's matches, then for each finished match
+it asks for the set scores, venue and team box score.
+
+- **Caching:** every finished match is cached under `data/cache/ncaa/` (git-ignored), so re-running only fetches
+  new matches. A full season from scratch is about 9,000 requests, roughly 40 minutes; a daily update takes seconds.
+- **Politeness:** at most 4 requests in flight and request starts spaced 0.25 s apart (`--workers`, `--delay`).
+- **Division I only:** matches against non-D-I opponents are dropped, using each team's division from the game record.
+- **Neutral sites:** ncaa.com doesn't flag them, so a match counts as neutral when it is played away from the listed
+  home team's usual home city.
+- **Fragility:** the service is undocumented and can change. Its queries are identified by hashes; if ncaa.com
+  redeploys and the built-in hashes stop working, the loader re-reads them from the live pages automatically. If the
+  response format itself changes, `vbrank/ncaa.py` will need updating.
+- Check ncaa.com's terms of use before publishing or redistributing the data.
+
+Partial ranges: `--start 2026-09-01 --end 2026-09-07`. Other options: `--out`, `--cache`.
 
 ## Layout
 
 ```
 vbrank/        Python package: model.py (probability math), ratings.py (fits),
-               build.py (JSON output), sample.py (synthetic season), data.py (CSV I/O)
+               build.py (JSON output), ncaa.py (ncaa.com loader), sample.py (synthetic season),
+               data.py (CSV I/O)
+data/ncaa/     real seasons (teams.csv + matches.csv), committed so the site builds without fetching
 site/          static site (HTML + vanilla JS, no build step); site/data/ is generated
 data/sample/   synthetic demo season
 tests/         pytest suite

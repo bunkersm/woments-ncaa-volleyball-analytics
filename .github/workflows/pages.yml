@@ -24,8 +24,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q
-      # Swap data/sample for your real data directory once it exists.
-      - run: python -m vbrank build --data data/sample --out site/data
+      - run: python -m vbrank build --data data/ncaa/2026 --out site/data
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

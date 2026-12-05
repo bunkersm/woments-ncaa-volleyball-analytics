@@ -83,7 +83,8 @@ const VB = (() => {
       header.after(b);
     }
     const foot = document.createElement("footer");
-    foot.innerHTML = `${meta.teams} teams · ${meta.matches_played} matches rated · ratings generated ${esc(meta.generated)}`;
+    foot.innerHTML = `${meta.teams} teams · ${meta.matches_played} matches rated · ratings generated ${esc(meta.generated)}`
+      + (meta.source ? `<br>${esc(meta.source)}` : "");
     document.body.append(foot);
     return meta;
   }
