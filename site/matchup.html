@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matchup · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="controls">
+    <select id="ta" aria-label="First team"></select>
+    <select id="venue" aria-label="Venue">
+      <option value="away">at</option>
+      <option value="neutral">vs (neutral)</option>
+    </select>
+    <select id="tb" aria-label="Second team"></select>
+    <button id="swap" type="button" title="Swap teams">Swap</button>
+  </div>
+  <div id="out"></div>
+</main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const meta = await VB.chrome("matchup.html");
+  const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
+  const N = teams.length;
+  const bySlug = Object.fromEntries(teams.map((t) => [t.slug, t]));
+  const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
+  const stats = VB.teamStats(games);
+  const { esc } = VB;
+
+  const ta = document.getElementById("ta"), tb = document.getElementById("tb"), venue = document.getElementById("venue");
+  const alpha = teams.slice().sort((a, b) => a.team.localeCompare(b.team));
+  for (const s of [ta, tb]) alpha.forEach((t) => s.insertAdjacentHTML("beforeend", `<option value="${t.slug}">${esc(t.team)} (${t.rk.adjpm})</option>`));
+
+  // Left team is the away team (or first-listed at a neutral site); right team is home.
+  let date = VB.param("d");
+  ta.value = bySlug[VB.param("away")] ? VB.param("away") : teams[1].slug;
+  tb.value = bySlug[VB.param("home")] ? VB.param("home") : teams[0].slug;
+  venue.value = VB.param("n") === "1" ? "neutral" : "away";
+
+  const onChange = () => { date = null; render(); };
+  [ta, tb, venue].forEach((s) => s.addEventListener("change", onChange));
+  document.getElementById("swap").addEventListener("click", () => { [ta.value, tb.value] = [tb.value, ta.value]; onChange(); });
+
+  const teamGames = (name) => games.filter((g) => g.played && (g.home === name || g.away === name));
+  const view = (g, name) => {
+    const home = g.home === name, opp = byName[home ? g.away : g.home];
+    const won = home ? g.hs > g.as : g.as > g.hs;
+    return { g, opp, won, venue: g.neutral ? "vs" : home ? "" : "at",
+             score: home ? `${g.hs}-${g.as}` : `${g.as}-${g.hs}`,
+             sets: g.sets.map(([h, a]) => (home ? `${h}-${a}` : `${a}-${h}`)).join(", "),
+             perf: home ? g.perf_home : g.perf_away };
+  };
+
+  function render() {
+    const A = bySlug[ta.value], B = bySlug[tb.value];
+    const neutral = venue.value === "neutral";
+    history.replaceState(null, "", VB.matchupHref(A, B, neutral, date));
+    document.title = `${A.team} ${neutral ? "vs" : "at"} ${B.team} · DigMetrics`;
+    const out = document.getElementById("out");
+    if (A === B) { out.innerHTML = `<p class="sub">Pick two different teams.</p>`; return; }
+
+    // A specific match between these two (from the URL date), if there is one.
+    const h2h = games.filter((g) => (g.home === A.team && g.away === B.team) || (g.home === B.team && g.away === A.team));
+    const match = date ? h2h.find((g) => g.date === date) : null;
+
+    // Prediction from B's (home) point of view, then flipped for A where needed.
+    const pr = VB.predict(meta, B, A, neutral ? "neutral" : "home");
+    const pB = pr.win, pA = 1 - pB;
+    const oA = Object.fromEntries(Object.entries(pr.outcomes).map(([k, v]) => [k.split("-").reverse().join("-"), v]));
+    const ex = VB.excitement(A, B, pB, pr.outcomes, N);
+    const favA = pA >= 0.5, fav = favA ? A : B;
+    const likely = VB.likely(favA ? oA : pr.outcomes, true);
+
+    const sA = stats[A.team] || { rk: {} }, sB = stats[B.team] || { rk: {} };
+    const mu = meta.hit_mu ?? 0;
+    const projA = A.adj_o != null ? A.adj_o + B.adj_d - mu : null;
+    const projB = B.adj_o != null ? B.adj_o + A.adj_d - mu : null;
+
+    let html = "";
+    // ---- header ----
+    html += `<h1>${VB.teamLink(A)}<span class="rk">${A.rk.adjpm}</span> ${neutral ? "vs" : "at"} ${VB.teamLink(B)}<span class="rk">${B.rk.adjpm}</span></h1>`;
+    if (match) {
+      html += `<p class="sub">${VB.fmtDateLong(match.date)}${match.conf ? " · conference match" : ""}</p>`;
+      if (match.played) {
+        const bWon = (match.home === B.team) === (match.hs > match.as);
+        const w = bWon ? B : A;
+        const sets = match.sets.map(([h, a]) => (byName[match.home] === w ? `${h}-${a}` : `${a}-${h}`)).join(", ");
+        const ws = Math.max(match.hs, match.as), ls = Math.min(match.hs, match.as);
+        html += `<div class="final"><b>Final:</b> ${esc(w.team)} ${ws}-${ls} <span class="muted">${sets}</span>
+          ${VB.thriller(match) ? '<span class="tag">Thriller</span>' : ""}
+          ${(bWon ? pB : pA) < 0.5 ? '<span class="tag neg">Upset</span>' : ""}</div>`;
+      }
+    } else {
+      html += `<p class="sub">${neutral ? "Neutral site" : `${esc(B.team)} at home`} · projection from current ratings</p>`;
+    }
+
+    // ---- prediction ----
+    html += `<div class="matchup">
+      <div class="split" role="img" aria-label="Win probability ${esc(A.team)} ${VB.pct(pA)}, ${esc(B.team)} ${VB.pct(pB)}">
+        <div class="sa" style="width:${100 * pA}%"></div><div class="sb" style="width:${100 * pB}%"></div></div>
+      <div class="splitlab"><span><b>${esc(A.team)}</b> ${VB.pct(pA)}</span><span>${VB.pct(pB)} <b>${esc(B.team)}</b></span></div>
+      <div class="result">
+        <div>
+          <div class="big">${VB.teamLink(fav)} wins ${likely} <span class="muted" style="font-size:14px;font-weight:400">most likely result</span></div>
+          <div class="muted" style="margin-top:6px">
+            ${esc(A.team)} wins a set ${VB.pct(1 - pr.sets)} of the time · wins ${VB.pct(1 - pr.p, 1)} of rallies ·
+            expected margin ${VB.f1(-pr.margin)} points per 100 rallies for ${esc(A.team)} ·
+            goes five sets ${VB.pct(ex.five)}</div>
+          <div class="excite"><span class="escore">${ex.score}</span>
+            <span><b>Excitement</b>${VB.exciteLabel(ex.score) ? " · " + VB.exciteLabel(ex.score) : ""}<br>
+            <span class="muted">Team quality ${Math.round(100 * ex.quality)} · closeness ${Math.round(100 * ex.close)} · five-set chance ${VB.pct(ex.five)}</span></span></div>
+        </div>
+        <div>${VB.distHTML(oA)}<div class="muted" style="font-size:11px;text-align:center">Set score from ${esc(A.team)}'s side</div></div>
+      </div></div>`;
+
+    // ---- projected attack ----
+    if (projA != null) {
+      const bar = (x) => `<span class="bar" style="width:${Math.max(2, Math.min(100, x * 250))}%"></span>`;
+      html += `<h2>Projected hitting %</h2>
+        <p class="sub">Each team's adjusted attack against the other's adjusted defence (D-I average ${VB.hit(mu)}).</p>
+        <table class="data proj"><tbody>
+          <tr><td class="l">${esc(A.team)} attacking</td><td class="l barcell">${bar(projA)}</td><td><b>${VB.hit(projA)}</b></td>
+              <td class="l muted">AdjO ${VB.hit(A.adj_o)} (${A.rk.adj_o}) vs AdjD ${VB.hit(B.adj_d)} (${B.rk.adj_d})</td></tr>
+          <tr><td class="l">${esc(B.team)} attacking</td><td class="l barcell">${bar(projB)}</td><td><b>${VB.hit(projB)}</b></td>
+              <td class="l muted">AdjO ${VB.hit(B.adj_o)} (${B.rk.adj_o}) vs AdjD ${VB.hit(A.adj_d)} (${A.rk.adj_d})</td></tr>
+        </tbody></table>`;
+    }
+
+    // ---- tale of the tape ----
+    const rows = [
+      ["Record", `${A.w}-${A.l}`, `${B.w}-${B.l}`, A.w / Math.max(1, A.w + A.l), B.w / Math.max(1, B.w + B.l), true],
+      ["Conference record", `${A.cw}-${A.cl}`, `${B.cw}-${B.cl}`, null, null],
+      ["AdjPM", VB.f1(A.adjpm) + VB.rk(A.rk.adjpm), VB.f1(B.adjpm) + VB.rk(B.rk.adjpm), A.adjpm, B.adjpm, true],
+      ["AdjO (attack)", VB.hit(A.adj_o) + VB.rk(A.rk.adj_o), VB.hit(B.adj_o) + VB.rk(B.rk.adj_o), A.adj_o, B.adj_o, true],
+      ["AdjD (defence)", VB.hit(A.adj_d) + VB.rk(A.rk.adj_d), VB.hit(B.adj_d) + VB.rk(B.rk.adj_d), A.adj_d, B.adj_d, false],
+      ["Strength of schedule", VB.f1(A.sos) + VB.rk(A.rk.sos), VB.f1(B.sos) + VB.rk(B.rk.sos), A.sos, B.sos, true],
+      ["Non-conf SOS", VB.f1(A.ncsos) + VB.rk(A.rk.ncsos), VB.f1(B.ncsos) + VB.rk(B.rk.ncsos), A.ncsos, B.ncsos, true],
+      ["Luck", VB.luck(A.luck) + VB.rk(A.rk.luck), VB.luck(B.luck) + VB.rk(B.rk.luck), null, null],
+    ];
+    for (const [k, [label, desc, fmt]] of Object.entries(VB.STAT_SPEC)) {
+      if (sA[k] == null || sB[k] == null) continue;
+      rows.push([label, fmt(sA[k]) + VB.rk(sA.rk[k]), fmt(sB[k]) + VB.rk(sB.rk[k]), sA[k], sB[k], desc]);
+    }
+    const edge = (a, b, desc, side) => {
+      if (a == null || b == null || a === b) return "";
+      return (desc ? a > b : a < b) === (side === "a") ? "edge" : "";
+    };
+    html += `<h2>Side by side</h2>
+      <p class="sub">Small numbers are national ranks out of ${N}. The shaded side has the edge.</p>
+      <div class="tablewrap"><table class="data tape"><thead><tr>
+        <th>${esc(A.team)}</th><th class="c">Metric</th><th class="l">${esc(B.team)}</th></tr></thead><tbody>
+      ${rows.map(([label, va, vb, a, b, desc]) => `<tr>
+        <td class="${edge(a, b, desc, "a")}">${va}</td><td class="c muted">${label}</td>
+        <td class="l ${edge(a, b, desc, "b")}">${vb}</td></tr>`).join("")}
+      </tbody></table></div>`;
+
+    // ---- recent form ----
+    const formTable = (T) => {
+      const list = teamGames(T.team).slice(-6).reverse().map((g) => view(g, T.team));
+      return `<div><h3>${esc(T.team)}</h3><table class="data"><tbody>${list.map((r) => `<tr>
+        <td class="l">${VB.fmtDate(r.g.date)}</td>
+        <td class="l">${r.venue} ${VB.teamLink(r.opp)}${VB.rk(r.opp.rk.adjpm)}</td>
+        <td class="l"><span class="${r.won ? "W" : "L"}">${r.won ? "W" : "L"}</span> ${r.score}</td>
+        <td title="Performance on the AdjPM scale">${VB.f1(r.perf)}</td></tr>`).join("")}</tbody></table></div>`;
+    };
+    html += `<h2>Recent form</h2><p class="sub">Last six matches, newest first. The last column is how well the team played on the AdjPM scale.</p>
+      <div class="two">${formTable(A)}${formTable(B)}</div>`;
+
+    // ---- head to head ----
+    const h2hPlayed = h2h.filter((g) => g.played);
+    if (h2hPlayed.length) {
+      html += `<h2>Head to head this season</h2><table class="data"><tbody>${h2hPlayed.map((g) => {
+        const r = view(g, A.team);
+        return `<tr><td class="l">${VB.fmtDate(g.date)}</td>
+          <td class="l">${esc(r.won ? A.team : B.team)} won ${r.won ? r.score : r.score.split("-").reverse().join("-")}
+          <span class="muted">${r.won ? r.sets : r.sets.split(", ").map((s) => s.split("-").reverse().join("-")).join(", ")}</span></td>
+          <td class="l">${g.neutral ? "Neutral" : "at " + esc(g.home)}</td>
+          <td><a href="${VB.matchupHref(byName[g.away], byName[g.home], g.neutral, g.date)}">Details</a></td></tr>`;
+      }).join("")}</tbody></table>`;
+    }
+
+    // ---- common opponents ----
+    const vsOpp = (T) => {
+      const m = {};
+      for (const g of teamGames(T.team)) {
+        const r = view(g, T.team);
+        if (r.opp === A || r.opp === B) continue;
+        (m[r.opp.team] ??= []).push(r);
+      }
+      return m;
+    };
+    const cA = vsOpp(A), cB = vsOpp(B);
+    const common = Object.keys(cA).filter((o) => cB[o]).sort((x, y) => byName[x].rk.adjpm - byName[y].rk.adjpm);
+    if (common.length) {
+      const cell = (rs) => rs.map((r) => `<span class="${r.won ? "W" : "L"}">${r.won ? "W" : "L"}</span> ${r.score}`).join(", ");
+      const avg = (m) => { const all = common.flatMap((o) => m[o]); return all.reduce((s, r) => s + r.perf, 0) / all.length; };
+      const wins = (m) => common.flatMap((o) => m[o]).filter((r) => r.won).length;
+      const total = (m) => common.flatMap((o) => m[o]).length;
+      html += `<h2>Common opponents</h2>
+        <p class="sub">${common.length} shared opponents. ${esc(A.team)} went ${wins(cA)}-${total(cA) - wins(cA)} (average performance ${VB.f1(avg(cA))}),
+        ${esc(B.team)} went ${wins(cB)}-${total(cB) - wins(cB)} (${VB.f1(avg(cB))}).</p>
+        <div class="tablewrap"><table class="data"><thead><tr><th class="l">Opponent</th><th class="l">${esc(A.team)}</th><th class="l">${esc(B.team)}</th></tr></thead>
+        <tbody>${common.map((o) => `<tr><td class="l">${VB.teamLink(byName[o])}${VB.rk(byName[o].rk.adjpm)}</td>
+          <td class="l">${cell(cA[o])}</td><td class="l">${cell(cB[o])}</td></tr>`).join("")}</tbody></table></div>`;
+    }
+
+    // ---- box score of this match ----
+    if (match && match.played && match.box) {
+      const sides = [[byName[match.away], match.box.away], [byName[match.home], match.box.home]];
+      const f = [["Kills", "k"], ["Errors", "e"], ["Attempts", "ta"], ["Aces", "ace"], ["Serve errors", "se"], ["Blocks", "blk"], ["Digs", "dig"]];
+      html += `<h2>Box score</h2><table class="data"><thead><tr><th class="l">Team</th>${f.map(([l]) => `<th>${l}</th>`).join("")}<th>Hit%</th></tr></thead>
+        <tbody>${sides.map(([t, b]) => `<tr><td class="l">${VB.teamLink(t)}</td>${f.map(([, k]) => `<td>${b[k]}</td>`).join("")}
+        <td>${VB.hit((b.k - b.e) / b.ta)}</td></tr>`).join("")}</tbody></table>`;
+    }
+    out.innerHTML = html;
+  }
+  render();
+})();
+</script>
+</body>
+</html>

@@ -92,6 +92,8 @@
     { key: "perf", label: "Perf", sep: true, title: "Single-match performance on the AdjPM scale", html: (r) => r.perf == null ? "" : VB.f1(r.perf) },
     { key: "hf", label: "Hit%", html: (r) => r.hitFor == null ? "" : VB.hit(r.hitFor) },
     { key: "ha", label: "Opp hit%", html: (r) => r.hitAg == null ? "" : VB.hit(r.hitAg) },
+    { key: "cmp", label: "", cls: "l", html: (r) =>
+        `<a href="${VB.matchupHref(byName[r.g.away], byName[r.g.home], r.g.neutral, r.g.date)}">${r.g.played ? "Details" : "Preview"}</a>` },
   ];
   const el = document.getElementById("sched");
   el.innerHTML = `<table class="data"><thead><tr>${cols.map((c) => `<th class="${c.cls || ""} ${c.sep ? "sep" : ""}" title="${c.title || ""}">${c.label}</th>`).join("")}</tr></thead>
