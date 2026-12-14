@@ -205,6 +205,10 @@ const VB = (() => {
     return (statCache = out);
   }
 
+  // Link to a played match's recap (by ncaa.com id when there is one).
+  const recapHref = (g, away, home) => g.id ? `recap.html?id=${encodeURIComponent(g.id)}`
+    : `recap.html?d=${g.date}&home=${encodeURIComponent(home.slug)}&away=${encodeURIComponent(away.slug)}`;
+
   // Link to the matchup page. away/home are team objects; neutral flag; optional date picks a specific match.
   const matchupHref = (away, home, neutral, date) =>
     `matchup.html?away=${encodeURIComponent(away.slug)}&home=${encodeURIComponent(home.slug)}` +
@@ -212,5 +216,5 @@ const VB = (() => {
 
   return { load, sigmoid, pm100, setWin, outcomes, predict, likely, f1, f2, hit, pct, luck, rk, esc,
            teamLink, confLink, fmtDate, fmtDateLong, cls, chrome, sortableTable, distHTML, param,
-           excitement, exciteLabel, thriller, teamStats, STAT_SPEC, matchupHref };
+           excitement, exciteLabel, thriller, teamStats, STAT_SPEC, matchupHref, recapHref };
 })();

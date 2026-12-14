@@ -5,6 +5,10 @@ matches.csv : date, home, away, neutral, sets, plus optional box-score columns
               home_k, home_e, home_ta, home_ace, home_se, home_blk, home_dig
               away_k, away_e, away_ta, away_ace, away_se, away_blk, away_dig
 
+Optional per-team extras (same home_/away_ prefixes): pts, ast, sa (serve attempts),
+ra (reception attempts), rerr (reception errors), bs (block solos), ba (block assists),
+berr (blocking errors). Optional match columns: id (ncaa.com contest id), venue.
+
 `sets` holds space-separated set scores from the HOME team's perspective,
 e.g. "25-21 22-25 25-18 25-23". An empty `sets` means the match is scheduled
 but not yet played. For neutral-site matches "home" is just the listed first team.
@@ -17,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 BOX_FIELDS = ("k", "e", "ta", "ace", "se", "blk", "dig")
+BOX_EXTRA = ("pts", "ast", "sa", "ra", "rerr", "bs", "ba", "berr")
 
 
 def slugify(name: str) -> str:
@@ -32,6 +37,8 @@ class Match:
     sets: list[tuple[int, int]] = field(default_factory=list)
     home_box: dict[str, int] | None = None
     away_box: dict[str, int] | None = None
+    id: str = ""
+    venue: str = ""
 
     @property
     def played(self) -> bool:
@@ -73,6 +80,10 @@ def _parse_box(row: dict[str, str], side: str) -> dict[str, int] | None:
         if v == "":
             return None
         vals[f] = int(v)
+    for f in BOX_EXTRA:
+        v = (row.get(f"{side}_{f}") or "").strip()
+        if v != "":
+            vals[f] = int(v)
     return vals
 
 
@@ -95,6 +106,8 @@ def load_matches(path: Path) -> list[Match]:
                     sets=sets,
                     home_box=_parse_box(r, "home") if sets else None,
                     away_box=_parse_box(r, "away") if sets else None,
+                    id=(r.get("id") or "").strip(),
+                    venue=(r.get("venue") or "").strip(),
                 )
             )
     matches.sort(key=lambda m: m.date)
@@ -104,6 +117,7 @@ def load_matches(path: Path) -> list[Match]:
 def write_matches(path: Path, matches: list[Match]) -> None:
     cols = ["date", "home", "away", "neutral", "sets"]
     cols += [f"home_{f}" for f in BOX_FIELDS] + [f"away_{f}" for f in BOX_FIELDS]
+    cols += ["id", "venue"] + [f"{side}_{f}" for side in ("home", "away") for f in BOX_EXTRA]
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(cols)
@@ -111,4 +125,7 @@ def write_matches(path: Path, matches: list[Match]) -> None:
             row = [m.date, m.home, m.away, int(m.neutral), " ".join(f"{h}-{a}" for h, a in m.sets)]
             for box in (m.home_box, m.away_box):
                 row += [box[f] if box else "" for f in BOX_FIELDS]
+            row += [m.id, m.venue]
+            for box in (m.home_box, m.away_box):
+                row += [box.get(f, "") if box else "" for f in BOX_EXTRA]
             w.writerow(row)

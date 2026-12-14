@@ -47,6 +47,7 @@ def main() -> None:
     f.add_argument("--end", type=date.fromisoformat, default=None)
     f.add_argument("--delay", type=float, default=0.25, help="minimum seconds between request starts")
     f.add_argument("--workers", type=int, default=4, help="parallel requests")
+    f.add_argument("--no-players", action="store_true", help="skip player box scores")
 
     b = sub.add_parser("build", help="fit ratings and write site JSON")
     b.add_argument("--data", default="latest", help="data directory, or 'latest' (newest data/ncaa season)")
@@ -63,8 +64,9 @@ def main() -> None:
         args.season = args.season or current_season()
         out = args.out or Path(f"data/ncaa/{args.season}")
         rep = load_season(args.season, out, args.cache, start=args.start, end=args.end,
-                           delay=args.delay, workers=args.workers)
-        print(f"kept {rep.kept} D-I matches ({rep.no_box} without box score), {rep.scheduled} scheduled; "
+                           delay=args.delay, workers=args.workers, players=not args.no_players)
+        print(f"kept {rep.kept} D-I matches ({rep.no_box} without box score, {rep.no_players} without players), "
+              f"{rep.scheduled} scheduled; "
               f"skipped {rep.non_d1} vs non-D-I, {rep.no_sets} without set scores, {rep.bad_sets} malformed "
               f"-> {out}")
     else:
