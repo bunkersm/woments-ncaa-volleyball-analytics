@@ -91,7 +91,8 @@
         const ws = Math.max(match.hs, match.as), ls = Math.min(match.hs, match.as);
         html += `<div class="final"><b>Final:</b> ${esc(w.team)} ${ws}-${ls} <span class="muted">${sets}</span>
           ${VB.thriller(match) ? '<span class="tag">Thriller</span>' : ""}
-          ${(bWon ? pB : pA) < 0.5 ? '<span class="tag neg">Upset</span>' : ""}</div>`;
+          ${(bWon ? pB : pA) < 0.5 ? '<span class="tag neg">Upset</span>' : ""}
+          · <a href="${VB.recapHref(match, byName[match.away], byName[match.home])}">Full recap &rarr;</a></div>`;
       }
     } else {
       html += `<p class="sub">${neutral ? "Neutral site" : `${esc(B.team)} at home`} · projection from current ratings</p>`;
@@ -178,7 +179,7 @@
           <td class="l">${esc(r.won ? A.team : B.team)} won ${r.won ? r.score : r.score.split("-").reverse().join("-")}
           <span class="muted">${r.won ? r.sets : r.sets.split(", ").map((s) => s.split("-").reverse().join("-")).join(", ")}</span></td>
           <td class="l">${g.neutral ? "Neutral" : "at " + esc(g.home)}</td>
-          <td><a href="${VB.matchupHref(byName[g.away], byName[g.home], g.neutral, g.date)}">Details</a></td></tr>`;
+          <td><a href="${VB.recapHref(g, byName[g.away], byName[g.home])}">Recap</a></td></tr>`;
       }).join("")}</tbody></table>`;
     }
 

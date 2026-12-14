@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match recap · DigMetrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="out"><p class="sub">Loading…</p></main>
+<script src="common.js"></script>
+<script>
+(async () => {
+  const meta = await VB.chrome("");
+  const [{ teams }, games] = await Promise.all([VB.load("ratings"), VB.load("games")]);
+  const byName = Object.fromEntries(teams.map((t) => [t.team, t]));
+  const bySlug = Object.fromEntries(teams.map((t) => [t.slug, t]));
+  const { esc } = VB;
+  const out = document.getElementById("out");
+
+  // Find the match: by ncaa.com id, or by date + teams.
+  const id = VB.param("id");
+  const g = id ? games.find((x) => x.id === id)
+    : games.find((x) => x.date === VB.param("d") && bySlug[VB.param("home")]?.team === x.home && bySlug[VB.param("away")]?.team === x.away);
+  if (!g) { out.innerHTML = `<h1>Match not found</h1><p class="sub">Pick a match from the <a href="games.html">Matches</a> page.</p>`; return; }
+  const H = byName[g.home], A = byName[g.away];
+  if (!g.played) { location.replace(VB.matchupHref(A, H, g.neutral, g.date)); return; }
+
+  document.title = `${A.team} ${g.as}, ${H.team} ${g.hs} · DigMetrics`;
+  const homeWon = g.hs > g.as, W = homeWon ? H : A, L = homeWon ? A : H;
+  const pW = homeWon ? g.p_home : 1 - g.p_home;
+  const perfA = g.perf_away, perfH = g.perf_home;
+  let html = "";
+
+  // ---- scoreboard ----
+  const side = (T, sets, won, isHome) => `<div class="sbteam ${won ? "won" : ""} ${isHome ? "right" : ""}">
+      <div><a class="sbname" href="team.html?t=${encodeURIComponent(T.slug)}">${esc(T.team)}</a><span class="rk">${T.rk.adjpm}</span>
+      <div class="muted">${T.w}-${T.l} · ${esc(T.conf)}</div></div><div class="sbsets">${sets}</div></div>`;
+  html += `<div class="scoreboard">${side(A, g.as, !homeWon, false)}<div class="sbmid">${g.neutral ? "vs" : "at"}<br><span>Final</span></div>${side(H, g.hs, homeWon, true)}</div>`;
+  html += `<p class="sub" style="text-align:center">${VB.fmtDateLong(g.date)}${g.venue ? " · " + esc(g.venue) : ""}${g.conf ? " · Conference match" : ""}${g.neutral ? " · Neutral site" : ""}
+    ${VB.thriller(g) ? '<span class="tag">Thriller</span>' : ""}${pW < 0.5 ? '<span class="tag neg">Upset</span>' : ""}</p>`;
+
+  // ---- story ----
+  const how = pW >= 0.8 ? "as expected" : pW >= 0.6 ? "as the favorite" : pW >= 0.5 ? "in what the ratings saw as close to a toss-up" : pW >= 0.3 ? "in an upset" : "in a big upset";
+  const vsSeason = (T, perf) => {
+    const d = perf - T.adjpm;
+    const word = Math.abs(d) < 3 ? "about its usual level" : d > 0 ? `${d.toFixed(1)} better than its season rating` : `${(-d).toFixed(1)} worse than its season rating`;
+    return `${esc(T.team)} played at ${VB.f1(perf)}, ${word} (${VB.f1(T.adjpm)})`;
+  };
+  html += `<div class="story"><p><b>${esc(W.team)} won ${Math.max(g.hs, g.as)}-${Math.min(g.hs, g.as)} ${how}.</b>
+    The ratings gave ${esc(W.team)} a ${VB.pct(pW)} chance before the match.
+    ${esc(W.team)} won ${VB.pct((homeWon ? g.hp : g.ap) / (g.hp + g.ap), 1)} of rallies (${homeWon ? g.hp : g.ap}-${homeWon ? g.ap : g.hp}).</p>
+    <p class="muted">${vsSeason(W, homeWon ? perfH : perfA)}. ${vsSeason(L, homeWon ? perfA : perfH)}.
+    Performance is on the AdjPM scale: points per 100 rallies above an average team, adjusted for opponent and venue.</p>
+    <p><a href="${VB.matchupHref(A, H, g.neutral, g.date)}">Pre-match comparison of the two teams &rarr;</a></p></div>`;
+
+  // ---- line score ----
+  const n = g.sets.length;
+  html += `<h2>Line score</h2><div class="tablewrap"><table class="data linescore"><thead><tr><th class="l">Team</th>
+    ${g.sets.map((_, i) => `<th class="c">${i + 1}</th>`).join("")}<th class="c sep">Sets</th><th class="c">Points</th></tr></thead><tbody>
+    ${[[A, 1, g.as, g.ap], [H, 0, g.hs, g.hp]].map(([T, idx, sw, pts]) => `<tr><td class="l">${VB.teamLink(T)}</td>
+      ${g.sets.map((s) => { const me = s[idx], them = s[1 - idx]; return `<td class="c ${me > them ? "setwon" : "muted"}">${me}</td>`; }).join("")}
+      <td class="c sep"><b>${sw}</b></td><td class="c">${pts}</td></tr>`).join("")}</tbody></table></div>`;
+
+  // ---- team stats ----
+  if (g.box) {
+    const a = g.box.away, h = g.box.home;
+    const has = (k) => a[k] != null && h[k] != null;
+    const r = (num, den) => (den ? num / den : null);
+    const rows = [
+      ["Kills", a.k, h.k, true, (x) => x],
+      ["Attack errors", a.e, h.e, false, (x) => x],
+      ["Attack attempts", a.ta, h.ta, null, (x) => x],
+      ["Hitting %", r(a.k - a.e, a.ta), r(h.k - h.e, h.ta), true, VB.hit],
+      ["Kill %", r(a.k, a.ta), r(h.k, h.ta), true, (x) => VB.pct(x, 1)],
+      ...(has("ast") ? [["Assists", a.ast, h.ast, true, (x) => x]] : []),
+      ["Aces", a.ace, h.ace, true, (x) => x],
+      ["Service errors", a.se, h.se, false, (x) => x],
+      ...(has("sa") ? [["Ace %", r(a.ace, a.sa), r(h.ace, h.sa), true, (x) => VB.pct(x, 1)],
+                       ["Service error %", r(a.se, a.sa), r(h.se, h.sa), false, (x) => VB.pct(x, 1)]] : []),
+      ...(has("rerr") ? [["Reception errors", a.rerr, h.rerr, false, (x) => x]] : []),
+      ...(has("ra") ? [["Reception error %", r(a.rerr, a.ra), r(h.rerr, h.ra), false, (x) => VB.pct(x, 1)]] : []),
+      ["Digs", a.dig, h.dig, true, (x) => x],
+      ["Blocks", a.blk, h.blk, true, (x) => x],
+      ...(has("bs") ? [["Block solos / assists", `${a.bs} / ${a.ba}`, `${h.bs} / ${h.ba}`, null, (x) => x]] : []),
+      // Points earned outright vs handed over by the opponent's errors.
+      ["Points from kills, aces and blocks", a.k + a.ace + a.blk, h.k + h.ace + h.blk, true, (x) => x],
+      ["Points from opponent errors", g.ap - (a.k + a.ace + a.blk), g.hp - (h.k + h.ace + h.blk), null, (x) => x],
+    ];
+    // No edge when the values are equal as displayed (e.g. both .263).
+    const edge = (x, y, desc, me, f) => (desc == null || x == null || y == null || f(x) === f(y) ? "" : (desc ? x > y : x < y) === me ? "edge" : "");
+    html += `<h2>Team stats</h2><div class="tablewrap"><table class="data tape"><thead><tr>
+      <th>${esc(A.team)}</th><th class="c">Stat</th><th class="l">${esc(H.team)}</th></tr></thead><tbody>
+      ${rows.map(([label, x, y, desc, f]) => `<tr><td class="${edge(x, y, desc, true, f)}">${x == null ? "—" : f(x)}</td>
+        <td class="c muted">${label}</td><td class="l ${edge(x, y, desc, false, f)}">${y == null ? "—" : f(y)}</td></tr>`).join("")}
+      </tbody></table></div>`;
+  }
+
+  // ---- players ----
+  let box = null;
+  if (g.id && meta.players) {
+    try {
+      const day = await fetch(`data/box/${g.date}.json`).then((r) => (r.ok ? r.json() : null));
+      if (day && day.games[g.id]) box = { cols: day.cols, ...day.games[g.id] };
+    } catch (e) { box = null; }
+  }
+  if (box) {
+    const ix = Object.fromEntries(box.cols.map((c, i) => [c, i]));
+    const P = (row, T) => {
+      const o = Object.fromEntries(box.cols.map((c) => [c, row[ix[c]]]));
+      o.team = T; o.hit = o.ta ? (o.k - o.e) / o.ta : null; o.blk = o.bs + o.ba / 2;
+      return o;
+    };
+    const awayP = box.away.map((r) => P(r, A)), homeP = box.home.map((r) => P(r, H));
+    const all = awayP.concat(homeP);
+
+    // top performers
+    const leader = (label, key, fmt, filter = () => true) => {
+      const c = all.filter(filter).filter((p) => p[key] > 0).sort((x, y) => y[key] - x[key])[0];
+      return c ? `<div class="card"><div class="k">${label}</div><div class="v">${fmt(c[key])}</div>
+        <div class="r">${esc(c.name)} · ${esc(c.team.team)}</div></div>` : "";
+    };
+    html += `<h2>Top performers</h2><div class="cards">
+      ${leader("Kills", "k", (x) => x)}
+      ${leader("Hitting % (10+ attempts)", "hit", VB.hit, (p) => p.ta >= 10)}
+      ${leader("Assists", "ast", (x) => x)}
+      ${leader("Aces", "ace", (x) => x)}
+      ${leader("Digs", "dig", (x) => x)}
+      ${leader("Blocks", "blk", (x) => (Number.isInteger(x) ? x : x.toFixed(1)))}
+    </div>`;
+
+    const cols = [
+      { key: "number", label: "#", get: (p) => Number(p.number) || 0, desc: false, html: (p) => esc(p.number) },
+      { key: "name", label: "Player", cls: "l", get: (p) => p.name, desc: false,
+        html: (p) => `${esc(p.name)}${p.starter ? "" : ' <span class="muted">(sub)</span>'}` },
+      { key: "pos", label: "Pos", cls: "c", get: (p) => p.pos, desc: false, html: (p) => esc(p.pos) },
+      { key: "sets", label: "Sets", get: (p) => p.sets, html: (p) => p.sets },
+      { key: "k", label: "K", title: "Kills", get: (p) => p.k, html: (p) => p.k, sep: true },
+      { key: "e", label: "E", title: "Attack errors", get: (p) => p.e, html: (p) => p.e },
+      { key: "ta", label: "TA", title: "Attack attempts", get: (p) => p.ta, html: (p) => p.ta },
+      { key: "hit", label: "Hit%", title: "Hitting percentage", get: (p) => (p.ta ? p.hit : null), html: (p) => (p.ta ? VB.hit(p.hit) : "") },
+      { key: "ast", label: "Ast", title: "Assists", get: (p) => p.ast, html: (p) => p.ast, sep: true },
+      { key: "ace", label: "SA", title: "Service aces", get: (p) => p.ace, html: (p) => p.ace },
+      { key: "se", label: "SE", title: "Service errors", get: (p) => p.se, html: (p) => p.se },
+      { key: "dig", label: "Digs", get: (p) => p.dig, html: (p) => p.dig, sep: true },
+      { key: "rerr", label: "RE", title: "Reception errors", get: (p) => p.rerr, html: (p) => p.rerr },
+      { key: "bs", label: "BS", title: "Block solos", get: (p) => p.bs, html: (p) => p.bs, sep: true },
+      { key: "ba", label: "BA", title: "Block assists", get: (p) => p.ba, html: (p) => p.ba },
+      { key: "pts", label: "Pts", title: "Points: kills + aces + solo blocks + half of block assists", get: (p) => p.pts,
+        html: (p) => `<b>${Number.isInteger(p.pts) ? p.pts : p.pts.toFixed(1)}</b>`, sep: true },
+    ];
+    html += `<h2>Box score</h2><p class="sub">Click a column to sort. Hover a heading for its meaning.</p>
+      <h3>${VB.teamLink(A)}</h3><div class="tablewrap" id="boxA"></div>
+      <h3 style="margin-top:16px">${VB.teamLink(H)}</h3><div class="tablewrap" id="boxH"></div>`;
+    out.innerHTML = html;
+    VB.sortableTable(document.getElementById("boxA"), cols, awayP, { key: "pts" });
+    VB.sortableTable(document.getElementById("boxH"), cols, homeP, { key: "pts" });
+  } else {
+    out.innerHTML = html + (g.box ? "" : `<p class="sub">No box score is available for this match.</p>`);
+  }
+})();
+</script>
+</body>
+</html>

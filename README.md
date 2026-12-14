@@ -21,7 +21,9 @@ Full write-up: `site/about.html`.
 
 - `index.html`: sortable ratings table with conference filter and search
 - `team.html?t=<slug>`: rating cards, match-by-match performance chart, schedule with results and projections
-- `games.html`: head-to-head matchup predictor, plus a daily slate with predictions, results, upsets and a "watchability" score
+- `games.html`: the daily slate ranked by excitement, with predictions, results, Upset and Thriller tags, plus a head-to-head predictor
+- `matchup.html?away=<slug>&home=<slug>`: compare any two teams: prediction, metrics side by side, form, common opponents
+- `recap.html?id=<ncaa id>`: match recap: line score, team stats, top performers, player box scores
 - `conf.html`: conference ratings, and per-conference standings with projected final records
 - `about.html`: methodology
 
@@ -55,6 +57,13 @@ Nebraska,Big Ten
 date,home,away,neutral,sets,home_k,home_e,home_ta,home_ace,home_se,home_blk,home_dig,away_k,away_e,away_ta,away_ace,away_se,away_blk,away_dig
 2026-09-05,Team A,Team B,0,25-21 22-25 25-18 25-23,58,16,143,3,9,6,56,41,24,144,5,8,8,56
 ```
+Optional extra columns: `id` (ncaa.com match id), `venue`, and per-team `home_`/`away_` `pts` (rally points won),
+`ast`, `sa` (serve attempts), `ra` (reception attempts), `rerr` (reception errors), `bs`, `ba` (block solos and assists), `berr`.
+
+`players.csv` (optional): one row per player per match, keyed by `id` and `side` (`home`/`away`), with
+`number, name, pos, starter, sets, k, e, ta, ast, ace, se, sa, dig, ra, rerr, bs, ba, berr, pts`. The build splits it
+into `site/data/box/<date>.json` for the match recap pages.
+
 Box-score columns are optional (leave blank): without them AdjPM still works, but AdjO/AdjD need kills, errors and attempts.
 Add an empty file named `SAMPLE` to a data directory to show the demo banner.
 
@@ -62,10 +71,10 @@ Add an empty file named `SAMPLE` to a data directory to show the demo banner.
 
 `python -m vbrank fetch` downloads a season from the GraphQL service behind ncaa.com's scoreboard
 and game pages (sdataprod.ncaa.com). For each date it asks for that day's matches, then for each finished match
-it asks for the set scores, venue and team box score.
+it asks for the set scores, venue, team box score and player box score (skip players with `--no-players`).
 
 - **Caching:** every finished match is cached under `data/cache/ncaa/` (git-ignored), so re-running only fetches
-  new matches. A full season from scratch is about 9,000 requests, roughly 40 minutes; a daily update takes seconds.
+  new matches. A full season from scratch is about 14,000 requests, roughly an hour; a daily update takes seconds.
 - **Politeness:** at most 4 requests in flight and request starts spaced 0.25 s apart (`--workers`, `--delay`).
 - **Division I only:** matches against non-D-I opponents are dropped, using each team's division from the game record.
 - **Neutral sites:** ncaa.com doesn't flag them, so a match counts as neutral when it is played away from the listed

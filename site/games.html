@@ -17,7 +17,7 @@
   </div>
 
   <h2 id="feathead">Best matchups</h2>
-  <p class="sub">Ranked by excitement (0–100): how good both teams are, how close the prediction is, and the chance it goes five sets. Click any match to compare the teams.</p>
+  <p class="sub">Ranked by excitement (0–100): how good both teams are, how close the prediction is, and the chance it goes five sets. Click a match to compare the teams, or to see the recap once it has been played.</p>
   <div class="featured" id="featured"></div>
 
   <h2>All matches</h2>
@@ -74,7 +74,8 @@
     const list = games.filter((g) => g.date === d).map((g) => {
       const h = byName[g.home], a = byName[g.away];
       const ex = VB.excitement(a, h, g.p_home, g.outcomes, N);
-      return { g, h, a, ex, href: VB.matchupHref(a, h, g.neutral, g.date),
+      return { g, h, a, ex, href: g.played ? VB.recapHref(g, a, h) : VB.matchupHref(a, h, g.neutral, g.date),
+               cmp: VB.matchupHref(a, h, g.neutral, g.date),
                upset: g.played && (g.hs > g.as) !== (g.p_home >= 0.5) };
     }).sort((x, y) => y.ex.score - x.ex.score);
 
@@ -98,7 +99,7 @@
         <div class="meta">${VB.pct(pA)} – ${VB.pct(1 - pA)} · ${favText(r.g, r.h, r.a)} projected · five sets ${VB.pct(r.ex.five)}
           ${VB.exciteLabel(r.ex.score) ? `<span class="tag hot">${VB.exciteLabel(r.ex.score)}</span>` : ""}</div>
         ${r.g.played ? `<div class="meta"><b>Final:</b> ${resultHTML(r)}</div>` : ""}
-        <div class="cta">Compare the teams &rarr;</div></a>`;
+        <div class="cta">${r.g.played ? "Match recap" : "Compare the teams"} &rarr;</div></a>`;
     }).join("");
 
     const cols = [
@@ -110,7 +111,8 @@
         html: (r) => `${favText(r.g, r.h, r.a)} (${VB.pct(Math.max(r.g.p_home, 1 - r.g.p_home))})` },
       { key: "five", label: "5 sets", get: (r) => r.ex.five, title: "Chance the match goes five sets", html: (r) => VB.pct(r.ex.five) },
       { key: "res", label: "Result", cls: "l", html: resultHTML },
-      { key: "cmp", label: "", cls: "l", html: (r) => `<a href="${r.href}">Compare</a>` },
+      { key: "cmp", label: "", cls: "l", html: (r) => r.g.played
+          ? `<a href="${r.href}">Recap</a> · <a href="${r.cmp}">Compare</a>` : `<a href="${r.cmp}">Compare</a>` },
     ];
     const el = document.getElementById("tbl");
     if (!list.length) { el.innerHTML = `<p class="sub">No matches on this day.</p>`; return; }

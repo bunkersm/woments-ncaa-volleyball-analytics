@@ -1,8 +1,11 @@
 """Fit ratings and write the JSON files the static site reads."""
 from __future__ import annotations
 
+import csv
 import json
 import math
+import shutil
+from collections import defaultdict
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -54,6 +57,7 @@ def build(data_dir: Path, out_dir: Path, half_life_days: float | None = None) ->
         g = {
             "date": m.date, "home": m.home, "away": m.away, "neutral": m.neutral,
             "conf": conf_game, "played": m.played,
+            **({"id": m.id} if m.id else {}), **({"venue": m.venue} if m.venue else {}),
             "p_point": round(pp, 4),
             "p_home": round(model.match_win_prob(pp), 4),
             "outcomes": {k: round(v, 4) for k, v in outcomes.items()},
@@ -129,9 +133,40 @@ def build(data_dir: Path, out_dir: Path, half_life_days: float | None = None) ->
         "sample": marker.exists(),
         "sample_note": marker.read_text().strip() if marker.exists() else None,
         "source": (data_dir / "SOURCE").read_text().strip() if (data_dir / "SOURCE").exists() else None,
+        "players": (data_dir / "players.csv").exists(),
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "ratings.json").write_text(json.dumps({"meta": meta, "teams": team_list}, separators=(",", ":")))
     (out_dir / "games.json").write_text(json.dumps(games_out, separators=(",", ":")))
+    write_player_boxes(data_dir / "players.csv", matches, out_dir / "box")
     return meta
+
+
+PLAYER_FIELDS = ("number", "name", "pos", "starter", "sets", "k", "e", "ta", "ast", "ace", "se", "sa",
+                 "dig", "ra", "rerr", "bs", "ba", "berr", "pts")
+
+
+def _num(v: str) -> int | float:
+    x = float(v or 0)
+    return int(x) if x.is_integer() else x
+
+
+def write_player_boxes(players_csv: Path, matches: list[Match], box_dir: Path) -> None:
+    """Split players.csv into one JSON file per date: box/<date>.json -> {cols, games: {id: {home, away}}}."""
+    if box_dir.exists():
+        shutil.rmtree(box_dir)
+    if not players_csv.exists():
+        return
+    date_of = {m.id: m.date for m in matches if m.id}
+    by_date: dict[str, dict] = defaultdict(lambda: defaultdict(lambda: {"home": [], "away": []}))
+    with open(players_csv, newline="") as fh:
+        for r in csv.DictReader(fh):
+            d = date_of.get(r["id"])
+            if not d:
+                continue
+            row = [r[f] if f in ("number", "name", "pos") else _num(r[f]) for f in PLAYER_FIELDS]
+            by_date[d][r["id"]][r["side"]].append(row)
+    box_dir.mkdir(parents=True, exist_ok=True)
+    for d, games in by_date.items():
+        (box_dir / f"{d}.json").write_text(json.dumps({"cols": PLAYER_FIELDS, "games": games}, separators=(",", ":")))
